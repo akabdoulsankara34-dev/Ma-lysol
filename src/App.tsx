@@ -24,6 +24,7 @@ import { InvoicesView } from './components/invoices/InvoicesView';
 import { AvoirsView } from './components/avoirs/AvoirsView';
 import { CustomerDisplayView } from './components/pos/CustomerDisplayView';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { HowToUseView } from './components/help/HowToUseView';
 import { PosDigiSoliaBridge } from './digisolia/features/PosDigiSoliaBridge';
 import {
   AboutView,
@@ -121,6 +122,7 @@ const MainLayout: React.FC = () => {
                 onBackToPos={() => setActiveTab('pos')} 
               />
             )}
+            {activeTab === 'how_to_use' && <HowToUseView />}
             {activeTab === 'admin' && (isPlatformAdminUnlocked ? <PlatformAdminView /> : <PosView />)}
 
             {/* Modules transversaux DIGISOLIA APP FRAMEWORK */}

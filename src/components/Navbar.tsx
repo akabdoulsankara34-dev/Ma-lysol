@@ -21,7 +21,9 @@ import {
   Lock,
   Sun,
   Moon,
-  Headphones
+  Headphones,
+  BookOpen,
+  MessageSquarePlus
 } from 'lucide-react';
 import { useDigiSolia } from '../digisolia';
 import { PWAInstallButton } from './common/PWAInstallButton';
@@ -297,6 +299,17 @@ export const Navbar: React.FC = () => {
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
+            {/* Guide d'utilisation rapide */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('how_to_use')}
+              title="Comment utiliser l'application"
+              aria-label="Comment utiliser l'application"
+              className="p-2 rounded-lg text-slate-500 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            >
+              <BookOpen className="h-4 w-4" />
+            </button>
+
             {/* Quick Session Lock Button */}
             <button
               type="button"
@@ -373,6 +386,28 @@ export const Navbar: React.FC = () => {
                     >
                       <User className="h-3.5 w-3.5 text-[#2783C7]" />
                       <span>Mon profil DigiSolia</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUserDropdown(false);
+                        setActiveTab('how_to_use');
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-lg text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 font-semibold transition cursor-pointer"
+                    >
+                      <BookOpen className="h-3.5 w-3.5 text-blue-600 dark:text-sky-400" />
+                      <span>Comment utiliser l'app</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUserDropdown(false);
+                        setActiveTab('daf_feedback');
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-lg text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 font-semibold transition cursor-pointer"
+                    >
+                      <MessageSquarePlus className="h-3.5 w-3.5 text-[#2783C7]" />
+                      <span>Donner mon avis</span>
                     </button>
                     <button
                       type="button"

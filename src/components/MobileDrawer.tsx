@@ -31,7 +31,8 @@ import {
   Headphones,
   MessageSquarePlus,
   Info,
-  Sliders
+  Sliders,
+  BookOpen
 } from 'lucide-react';
 import { NavigationTab } from '../types';
 
@@ -216,6 +217,23 @@ export const MobileDrawer: React.FC = () => {
       ],
     },
     {
+      sectionTitle: 'Aide & Avis',
+      items: [
+        {
+          id: 'how_to_use',
+          label: "Comment utiliser l'app",
+          icon: BookOpen,
+          allowed: true,
+        },
+        {
+          id: 'daf_feedback',
+          label: 'Donner mon avis',
+          icon: MessageSquarePlus,
+          allowed: true,
+        },
+      ],
+    },
+    {
       sectionTitle: 'Écosystème DigiSolia',
       items: [
         {
@@ -234,12 +252,6 @@ export const MobileDrawer: React.FC = () => {
           id: 'daf_support',
           label: 'Centre d’assistance',
           icon: Headphones,
-          allowed: true,
-        },
-        {
-          id: 'daf_feedback',
-          label: 'Donner mon avis',
-          icon: MessageSquarePlus,
           allowed: true,
         },
         {

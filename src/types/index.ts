@@ -15,6 +15,7 @@ export type NavigationTab =
   | 'dashboard' 
   | 'settings' 
   | 'customer_display'
+  | 'how_to_use'
   | 'admin'
   | 'daf_home'
   | 'daf_presentation'

@@ -6,7 +6,9 @@ import {
   ArrowRight, 
   AlertCircle,
   RefreshCw,
-  Cloud
+  Cloud,
+  BookOpen,
+  X
 } from 'lucide-react';
 import { PWAInstallButton } from '../common/PWAInstallButton';
 
@@ -25,6 +27,7 @@ export const CompanyAccessPortal: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isConnectingCloud, setIsConnectingCloud] = useState(false);
   const [logoClickCount, setLogoClickCount] = useState(0);
+  const [showGuideModal, setShowGuideModal] = useState(false);
 
   // Discreet admin trigger: 3 clicks on logo opens Admin PIN prompt
   const handleLogoClick = () => {
@@ -90,6 +93,15 @@ export const CompanyAccessPortal: React.FC = () => {
 
         {/* PWA Install & Connectivity status */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowGuideModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 text-xs font-semibold text-slate-200 transition cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-sky-400" />
+            <span className="hidden sm:inline">Comment utiliser l'app</span>
+            <span className="sm:hidden">Guide</span>
+          </button>
           <PWAInstallButton variant="dark-portal" />
           <div className="flex items-center space-x-2 px-3 py-1.5 rounded-full bg-slate-800/80 border border-slate-700/80 text-xs text-slate-300">
             <span className={`w-2 h-2 rounded-full ${!isOnline ? 'bg-amber-400' : hasFirebaseSession ? 'bg-emerald-400' : 'bg-amber-400'}`} />
@@ -229,6 +241,72 @@ export const CompanyAccessPortal: React.FC = () => {
         <p>BizPilot BF • Système de gestion commerciale optimisé pour le Burkina Faso</p>
         <p className="text-[11px] mt-0.5 text-slate-400">Ouagadougou • Bobo-Dioulasso • Koudougou • Partout au Faso</p>
       </div>
+
+      {/* Quick Start Modal before login */}
+      {showGuideModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-5">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-blue-600/20 text-sky-400 flex items-center justify-center shrink-0">
+                  <BookOpen className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-base sm:text-lg font-extrabold text-white">
+                    Comment utiliser l’application
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Prise en main rapide en 4 étapes
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGuideModal(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                aria-label="Fermer le guide"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <ol className="space-y-3 text-xs text-slate-300">
+              <li className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-1">
+                <p className="font-bold text-white">1. Entrer le code de votre boutique</p>
+                <p className="text-slate-400 leading-relaxed">
+                  Saisissez le code d’accès attribué à votre commerce puis cliquez sur « Accéder à ma Boutique ».
+                </p>
+              </li>
+              <li className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-1">
+                <p className="font-bold text-white">2. Choisir votre profil & code PIN</p>
+                <p className="text-slate-400 leading-relaxed">
+                  Chaque utilisateur (Propriétaire, Gérant, Caissier, Stock) se connecte avec son code PIN personnel à 4 chiffres.
+                </p>
+              </li>
+              <li className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-1">
+                <p className="font-bold text-white">3. Vendre, gérer le stock et imprimer</p>
+                <p className="text-slate-400 leading-relaxed">
+                  Encaissez en caisse (Espèces, Orange Money, Moov, Wave ou Crédit), suivez vos alertes de rupture et clôturez la caisse (Z) chaque soir.
+                </p>
+              </li>
+              <li className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-1">
+                <p className="font-bold text-white">4. Guide complet & Donner votre avis</p>
+                <p className="text-slate-400 leading-relaxed">
+                  Une fois connecté, ouvrez le menu « Aide & Avis » pour consulter tout le guide ou noter l’application dans « Donner mon avis ».
+                </p>
+              </li>
+            </ol>
+
+            <button
+              type="button"
+              onClick={() => setShowGuideModal(false)}
+              className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-bold transition cursor-pointer"
+            >
+              Compris, fermer le guide
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

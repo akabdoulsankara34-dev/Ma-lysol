@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { ensureFirebaseAuth } from '../../lib/firebase';
+import { auth, ensureFirebaseAuth } from '../../lib/firebase';
 import { DIGISOLIA_APP_CONFIG } from '../config/dafConfig';
-import { dafFirebaseService, testDafConnection } from '../services/firebaseService';
+import { dafFirebaseService, subscribeDafAuthState, testDafConnection } from '../services/firebaseService';
 import { offlineQueueService } from '../services/offlineQueueService';
 import {
   DigiSoliaAdminRole,
@@ -142,6 +142,7 @@ export const DigiSoliaProvider: React.FC<DigiSoliaProviderProps> = ({
   );
   const [isFlushingQueue, setIsFlushingQueue] = useState(false);
   const [lastDafSyncError, setLastDafSyncError] = useState<string | null>(null);
+  const [firebaseAuthUid, setFirebaseAuthUid] = useState<string | null>(auth.currentUser?.uid || null);
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(READ_NOTIFS_KEY);
@@ -157,22 +158,29 @@ export const DigiSoliaProvider: React.FC<DigiSoliaProviderProps> = ({
     offlineQueueService.savePreferences(preferences);
   }, [preferences]);
 
-  // Register app catalog & user directory presence non-destructively when online
+  useEffect(() => {
+    return subscribeDafAuthState((fbUser) => {
+      setFirebaseAuthUid(fbUser?.uid || null);
+    });
+  }, []);
+
+  // Register app catalog & user directory presence non-destructively when online and authenticated
   useEffect(() => {
     if (!adapter.isOnline) return;
     let cancelled = false;
     (async () => {
       await testDafConnection();
-      if (cancelled) return;
+      const fbUser = await ensureFirebaseAuth();
+      if (cancelled || (!fbUser && !auth.currentUser)) return;
       await dafFirebaseService.ensureAppCatalogRegistered(appId).catch(() => null);
       await dafFirebaseService.syncUserDirectoryProfile(mergedUser).catch(() => null);
     })();
     return () => {
       cancelled = true;
     };
-  }, [adapter.isOnline, appId, mergedUser.userId]);
+  }, [adapter.isOnline, appId, mergedUser.userId, firebaseAuthUid]);
 
-  // Subscribe to app-scoped feedback, support & notifications after auth is ready
+  // Subscribe to app-scoped feedback, support & notifications only when authenticated
   useEffect(() => {
     if (!adapter.isOnline) return;
     let cancelled = false;
@@ -181,8 +189,8 @@ export const DigiSoliaProvider: React.FC<DigiSoliaProviderProps> = ({
     let unsubNotifs: (() => void) | undefined;
 
     (async () => {
-      await ensureFirebaseAuth();
-      if (cancelled) return;
+      const fbUser = await ensureFirebaseAuth();
+      if (cancelled || (!fbUser && !auth.currentUser)) return;
       unsubFeedback = dafFirebaseService.subscribeAppFeedback(appId, (items) => {
         setRemoteFeedback(items);
         offlineQueueService.saveCache(appId, { feedback: items });
@@ -202,7 +210,7 @@ export const DigiSoliaProvider: React.FC<DigiSoliaProviderProps> = ({
       unsubSupport?.();
       unsubNotifs?.();
     };
-  }, [adapter.isOnline, appId]);
+  }, [adapter.isOnline, appId, firebaseAuthUid]);
 
   const flushOfflineQueue = useCallback(async () => {
     const queue = offlineQueueService.getQueue(appId);
@@ -243,12 +251,12 @@ export const DigiSoliaProvider: React.FC<DigiSoliaProviderProps> = ({
     }
   }, [adapter.isOnline, appId, isFlushingQueue]);
 
-  // Auto-flush queue when internet returns
+  // Auto-flush queue when internet returns and Firebase auth is active
   useEffect(() => {
-    if (adapter.isOnline && preferences.autoSyncOfflineQueue && offlineQueue.length > 0) {
+    if (adapter.isOnline && firebaseAuthUid && preferences.autoSyncOfflineQueue && offlineQueue.length > 0) {
       flushOfflineQueue();
     }
-  }, [adapter.isOnline, preferences.autoSyncOfflineQueue, offlineQueue.length, flushOfflineQueue]);
+  }, [adapter.isOnline, firebaseAuthUid, preferences.autoSyncOfflineQueue, offlineQueue.length, flushOfflineQueue]);
 
   // Combine live remote items + locally queued pending items (deduplicated)
   const feedbackItems = useMemo(() => {
