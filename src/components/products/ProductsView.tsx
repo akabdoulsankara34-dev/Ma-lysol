@@ -128,7 +128,7 @@ export const ProductsView: React.FC = () => {
 
   // Quick Restock Modal
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
-  const [restockQty, setRestockQty] = useState<number>(10);
+  const [restockQty, setRestockQty] = useState<string>('10');
   const [restockReason, setRestockReason] = useState<string>('Livraison fournisseur');
 
   // Extract categories
@@ -251,11 +251,12 @@ export const ProductsView: React.FC = () => {
 
   const handleExecuteRestock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!restockProduct || restockQty <= 0) return;
+    const parsedQty = Math.floor(Number(restockQty.trim()));
+    if (!restockProduct || !Number.isFinite(parsedQty) || parsedQty <= 0) return;
     await recordStockMovement(
       restockProduct.id,
       'in_purchase',
-      Number(restockQty),
+      parsedQty,
       restockReason.trim() || 'Approvisionnement'
     );
     setRestockProduct(null);
@@ -613,7 +614,7 @@ export const ProductsView: React.FC = () => {
                           <button
                             onClick={() => {
                               setRestockProduct(p);
-                              setRestockQty(10);
+                              setRestockQty('10');
                             }}
                             className="px-2 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg text-xs font-semibold transition"
                             title="Entrée de stock rapide"
@@ -986,10 +987,13 @@ export const ProductsView: React.FC = () => {
                 </label>
                 <input
                   type="number"
+                  inputMode="numeric"
                   min="1"
+                  step="1"
                   required
                   value={restockQty}
-                  onChange={(e) => setRestockQty(Number(e.target.value))}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => setRestockQty(e.target.value)}
                   className="w-full bg-slate-50 border border-blue-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-900"
                 />
               </div>
@@ -1008,7 +1012,7 @@ export const ProductsView: React.FC = () => {
 
               <div className="p-3 bg-blue-50 rounded-xl text-xs text-blue-950 flex justify-between font-semibold">
                 <span>Nouveau stock calculé :</span>
-                <span className="text-sm font-black">{restockProduct.currentStock + Number(restockQty)} {restockProduct.unit}</span>
+                <span className="text-sm font-black">{restockProduct.currentStock + Math.max(0, Math.floor(Number(restockQty) || 0))} {restockProduct.unit}</span>
               </div>
 
               <div className="flex justify-end space-x-2 pt-2">

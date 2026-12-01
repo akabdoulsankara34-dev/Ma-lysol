@@ -72,7 +72,7 @@ export const StockView: React.FC = () => {
   // Form for stock movement (+ / - / =)
   const [selectedProductId, setSelectedProductId] = useState<string>(products[0]?.id || '');
   const [movementType, setMovementType] = useState<StockMovementType>('in_purchase');
-  const [movementQty, setMovementQty] = useState<number>(5);
+  const [movementQty, setMovementQty] = useState<string>('5');
   const [movementReason, setMovementReason] = useState<string>('Approvisionnement fournisseur');
   const [movementMode, setMovementMode] = useState<'in' | 'out' | 'inventory'>('in');
   const [lossReasonType, setLossReasonType] = useState<'broken' | 'expired' | 'damaged' | 'missing' | 'internal'>('broken');
@@ -81,7 +81,7 @@ export const StockView: React.FC = () => {
   const [movementNewExpiry, setMovementNewExpiry] = useState<string>('');
   const [movementBatchNumber, setMovementBatchNumber] = useState<string>('');
   const [movementSupplier, setMovementSupplier] = useState<string>('');
-  const [inventoryCount, setInventoryCount] = useState<number>(0);
+  const [inventoryCount, setInventoryCount] = useState<string>('0');
 
   // Batch threshold settings modal state
   const [batchTarget, setBatchTarget] = useState<'all' | 'popular' | 'category'>('popular');
@@ -211,7 +211,7 @@ export const StockView: React.FC = () => {
     // Suggest quantity to bring stock comfortably up to 2.5x the threshold
     const targetBuffer = product.alertThreshold * 2.5;
     const recommendedQty = Math.max(5, Math.ceil(targetBuffer - product.currentStock));
-    setMovementQty(recommendedQty);
+    setMovementQty(String(recommendedQty));
     setMovementReason(`Réapprovisionnement fournisseur`);
     setMovementNewPrice(product.purchasePrice || '');
     setMovementNewExpiry(product.expiryDate || '');
@@ -226,7 +226,7 @@ export const StockView: React.FC = () => {
     setMovementMode('out');
     setLossReasonType(defaultLoss);
     setMovementType(defaultLoss === 'expired' ? 'expired_loss' : 'damaged_loss');
-    setMovementQty(1);
+    setMovementQty('1');
     setMovementReason(defaultLoss === 'expired' ? 'Produit périmé (date de péremption dépassée)' : 'Produit cassé / abîmé en rayon');
     setRecordLossAsExpense(true);
     setShowMovementModal(true);
@@ -271,7 +271,8 @@ export const StockView: React.FC = () => {
     if (!prod) return;
 
     let targetType: StockMovementType = movementType;
-    let qty = Math.abs(movementQty);
+    const parsedMovementQty = Math.floor(Number(movementQty.trim()));
+    let qty = Number.isFinite(parsedMovementQty) ? Math.abs(parsedMovementQty) : 0;
     let reason = movementReason.trim();
 
     if (movementMode === 'in') {
@@ -296,7 +297,10 @@ export const StockView: React.FC = () => {
       }
     } else if (movementMode === 'inventory') {
       targetType = 'inventory_adjustment';
-      qty = Math.max(0, inventoryCount);
+      if (inventoryCount.trim() === '') return;
+      const parsedInventory = Math.floor(Number(inventoryCount.trim()));
+      if (!Number.isFinite(parsedInventory)) return;
+      qty = Math.max(0, parsedInventory);
       if (!reason) reason = 'Ajustement inventaire physique';
     }
 
@@ -511,7 +515,7 @@ export const StockView: React.FC = () => {
               if (products.length > 0) setSelectedProductId(products[0].id);
               setMovementMode('in');
               setMovementType('in_purchase');
-              setMovementQty(10);
+              setMovementQty('10');
               setMovementReason('Arrivage marchandise / Réapprovisionnement');
               if (products.length > 0) {
                 setMovementNewPrice(products[0].purchasePrice || '');
@@ -535,7 +539,7 @@ export const StockView: React.FC = () => {
               setMovementMode('out');
               setLossReasonType('broken');
               setMovementType('damaged_loss');
-              setMovementQty(1);
+              setMovementQty('1');
               setMovementReason('Produit cassé / abîmé');
               setRecordLossAsExpense(true);
               setShowMovementModal(true);
@@ -1721,7 +1725,7 @@ export const StockView: React.FC = () => {
                 onClick={() => {
                   setMovementMode('inventory');
                   setMovementType('inventory_adjustment');
-                  setInventoryCount(selectedProduct?.currentStock || 0);
+                  setInventoryCount(String(selectedProduct?.currentStock ?? 0));
                   setMovementReason('Ajustement inventaire physique');
                 }}
                 className={`py-2 px-1 text-xs font-bold rounded-xl transition flex items-center justify-center space-x-1 cursor-pointer ${
@@ -1755,7 +1759,7 @@ export const StockView: React.FC = () => {
                       setMovementNewExpiry(p.expiryDate || '');
                       setMovementBatchNumber(p.batchNumber || '');
                       setMovementSupplier(p.supplier || '');
-                      if (movementMode === 'inventory') setInventoryCount(p.currentStock);
+                      if (movementMode === 'inventory') setInventoryCount(String(p.currentStock ?? 0));
                     }
                   }}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -1798,10 +1802,13 @@ export const StockView: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <input
                         type="number"
+                        inputMode="numeric"
                         min="1"
+                        step="1"
                         required
                         value={movementQty}
-                        onChange={(e) => setMovementQty(Math.max(1, Number(e.target.value)))}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) => setMovementQty(e.target.value)}
                         className="w-full bg-slate-50 border border-emerald-400 rounded-xl px-3 py-2 text-base font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />
                     </div>
@@ -1812,7 +1819,7 @@ export const StockView: React.FC = () => {
                         <button
                           key={q}
                           type="button"
-                          onClick={() => setMovementQty(q)}
+                          onClick={() => setMovementQty(String(q))}
                           className="px-2 py-0.5 rounded-lg border border-slate-200 bg-white hover:bg-emerald-50 hover:text-emerald-800 text-[10px] font-bold text-slate-600 transition cursor-pointer"
                         >
                           +{q}
@@ -1900,13 +1907,13 @@ export const StockView: React.FC = () => {
                       <div className="flex justify-between font-bold">
                         <span>Stock après approvisionnement :</span>
                         <span className="text-sm font-black text-emerald-700">
-                          {selectedProduct.currentStock + Number(movementQty)} {selectedProduct.unit} (+{movementQty})
+                          {selectedProduct.currentStock + Math.max(0, Math.floor(Number(movementQty) || 0))} {selectedProduct.unit} (+{Math.max(0, Math.floor(Number(movementQty) || 0))})
                         </span>
                       </div>
                       <div className="flex justify-between text-[11px] text-emerald-800 pt-1 border-t border-emerald-200/60 font-mono">
                         <span>Coût d'achat de l'arrivage :</span>
                         <span className="font-bold">
-                          {(Number(movementQty) * (typeof movementNewPrice === 'number' && movementNewPrice > 0 ? movementNewPrice : selectedProduct.purchasePrice)).toLocaleString()} {business.currency}
+                          {(Math.max(0, Math.floor(Number(movementQty) || 0)) * (typeof movementNewPrice === 'number' && movementNewPrice > 0 ? movementNewPrice : selectedProduct.purchasePrice)).toLocaleString()} {business.currency}
                         </span>
                       </div>
                     </div>
@@ -2046,14 +2053,17 @@ export const StockView: React.FC = () => {
                     </div>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="1"
+                      step="1"
                       max={selectedProduct ? Math.max(1, selectedProduct.currentStock) : undefined}
                       required
                       value={movementQty}
-                      onChange={(e) => setMovementQty(Math.max(1, Number(e.target.value)))}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setMovementQty(e.target.value)}
                       className="w-full bg-slate-50 border border-rose-400 rounded-xl px-3 py-2 text-base font-black text-rose-900 focus:outline-none focus:ring-2 focus:ring-rose-500"
                     />
-                    {selectedProduct && movementQty > selectedProduct.currentStock && (
+                    {selectedProduct && (Math.floor(Number(movementQty) || 0)) > selectedProduct.currentStock && (
                       <p className="text-[11px] font-bold text-rose-600 mt-1 flex items-center gap-1">
                         <AlertTriangle className="h-3.5 w-3.5" />
                         Attention : la quantité saisie dépasse le stock disponible en magasin !
@@ -2082,13 +2092,13 @@ export const StockView: React.FC = () => {
                       <div className="flex justify-between font-bold">
                         <span>Stock restant après déstockage :</span>
                         <span className="text-sm font-black text-rose-800">
-                          {Math.max(0, selectedProduct.currentStock - Number(movementQty))} {selectedProduct.unit} (-{movementQty})
+                          {Math.max(0, selectedProduct.currentStock - Math.max(0, Math.floor(Number(movementQty) || 0)))} {selectedProduct.unit} (-{Math.max(0, Math.floor(Number(movementQty) || 0))})
                         </span>
                       </div>
                       <div className="flex justify-between font-mono pt-1.5 border-t border-rose-200 text-[11px]">
                         <span className="font-bold text-rose-900">Perte financière réelle (Prix d'achat) :</span>
                         <span className="font-black text-rose-700 text-sm">
-                          {(Number(movementQty) * selectedProduct.purchasePrice).toLocaleString()} {business.currency}
+                          {(Math.max(0, Math.floor(Number(movementQty) || 0)) * selectedProduct.purchasePrice).toLocaleString()} {business.currency}
                         </span>
                       </div>
 
@@ -2102,7 +2112,7 @@ export const StockView: React.FC = () => {
                             className="mt-0.5 h-4 w-4 rounded border-rose-300 text-rose-600 focus:ring-rose-500"
                           />
                           <span className="text-[11px] font-semibold text-rose-900 leading-tight">
-                            Enregistrer également cette perte de <strong>{(Number(movementQty) * selectedProduct.purchasePrice).toLocaleString()} {business.currency}</strong> dans le journal des Dépenses de la boutique (catégorie Pertes & Rebuts)
+                            Enregistrer également cette perte de <strong>{(Math.max(0, Math.floor(Number(movementQty) || 0)) * selectedProduct.purchasePrice).toLocaleString()} {business.currency}</strong> dans le journal des Dépenses de la boutique (catégorie Pertes & Rebuts)
                           </span>
                         </label>
                       </div>
@@ -2121,10 +2131,13 @@ export const StockView: React.FC = () => {
                     </label>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="0"
+                      step="1"
                       required
                       value={inventoryCount}
-                      onChange={(e) => setInventoryCount(Math.max(0, Number(e.target.value)))}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setInventoryCount(e.target.value)}
                       className="w-full bg-slate-50 border border-indigo-400 rounded-xl px-3 py-2 text-base font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
@@ -2151,12 +2164,12 @@ export const StockView: React.FC = () => {
                       </div>
                       <div className="flex justify-between font-semibold">
                         <span>Stock physique constaté :</span>
-                        <span className="font-black text-indigo-700">{inventoryCount} {selectedProduct.unit}</span>
+                        <span className="font-black text-indigo-700">{Math.max(0, Math.floor(Number(inventoryCount) || 0))} {selectedProduct.unit}</span>
                       </div>
                       <div className="flex justify-between font-mono font-bold pt-1.5 border-t border-indigo-200">
                         <span>Écart d'inventaire :</span>
-                        <span className={inventoryCount >= selectedProduct.currentStock ? 'text-emerald-700' : 'text-rose-700'}>
-                          {inventoryCount >= selectedProduct.currentStock ? '+' : ''}{inventoryCount - selectedProduct.currentStock} {selectedProduct.unit} ({inventoryCount >= selectedProduct.currentStock ? 'Surplus' : 'Déficit'})
+                        <span className={Math.max(0, Math.floor(Number(inventoryCount) || 0)) >= selectedProduct.currentStock ? 'text-emerald-700' : 'text-rose-700'}>
+                          {Math.max(0, Math.floor(Number(inventoryCount) || 0)) >= selectedProduct.currentStock ? '+' : ''}{Math.max(0, Math.floor(Number(inventoryCount) || 0)) - selectedProduct.currentStock} {selectedProduct.unit} ({Math.max(0, Math.floor(Number(inventoryCount) || 0)) >= selectedProduct.currentStock ? 'Surplus' : 'Déficit'})
                         </span>
                       </div>
                     </div>
