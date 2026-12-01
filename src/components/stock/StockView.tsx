@@ -67,7 +67,7 @@ export const StockView: React.FC = () => {
 
   // Quick Inline Threshold Editor
   const [editingThresholdProductId, setEditingThresholdProductId] = useState<string | null>(null);
-  const [tempThresholdValue, setTempThresholdValue] = useState<number>(5);
+  const [tempThresholdValue, setTempThresholdValue] = useState<string>('5');
 
   // Form for stock movement (+ / - / =)
   const [selectedProductId, setSelectedProductId] = useState<string>(products[0]?.id || '');
@@ -86,7 +86,7 @@ export const StockView: React.FC = () => {
   // Batch threshold settings modal state
   const [batchTarget, setBatchTarget] = useState<'all' | 'popular' | 'category'>('popular');
   const [batchCategory, setBatchCategory] = useState<string>('');
-  const [batchThresholdValue, setBatchThresholdValue] = useState<number>(10);
+  const [batchThresholdValue, setBatchThresholdValue] = useState<string>('10');
   const [batchSuccessToast, setBatchSuccessToast] = useState<string | null>(null);
 
   // Extract categories for filters
@@ -242,11 +242,24 @@ export const StockView: React.FC = () => {
 
   // Save inline threshold edit
   const handleSaveInlineThreshold = async (product: Product) => {
-    if (tempThresholdValue < 1) return;
+    const trimmed = tempThresholdValue.trim();
+    if (trimmed === '') {
+      setBatchSuccessToast('Veuillez saisir une quantité valide (0 ou plus).');
+      setTimeout(() => setBatchSuccessToast(null), 3500);
+      return;
+    }
+    const parsed = Math.floor(Number(trimmed));
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setBatchSuccessToast('Le seuil minimum doit être un nombre positif ou nul.');
+      setTimeout(() => setBatchSuccessToast(null), 3500);
+      return;
+    }
     await updateProduct(product.id, {
-      alertThreshold: Number(tempThresholdValue)
+      alertThreshold: parsed
     });
     setEditingThresholdProductId(null);
+    setBatchSuccessToast(`Seuil minimum de « ${product.name} » mis à jour à ${parsed} ${product.unit}.`);
+    setTimeout(() => setBatchSuccessToast(null), 3500);
   };
 
   // Save new stock movement (+ / - / =)
@@ -318,7 +331,10 @@ export const StockView: React.FC = () => {
 
   // Batch threshold update
   const handleApplyBatchThreshold = async () => {
-    if (batchThresholdValue < 1) return;
+    const trimmed = batchThresholdValue.trim();
+    if (trimmed === '') return;
+    const parsed = Math.floor(Number(trimmed));
+    if (!Number.isFinite(parsed) || parsed < 0) return;
 
     let targetProducts: Product[] = [];
     if (batchTarget === 'all') {
@@ -333,12 +349,12 @@ export const StockView: React.FC = () => {
 
     const updates = targetProducts.map(p => ({
       id: p.id,
-      updates: { alertThreshold: Number(batchThresholdValue) }
+      updates: { alertThreshold: parsed }
     }));
 
     await batchUpdateProducts(updates);
     setShowBatchThresholdModal(false);
-    setBatchSuccessToast(`Seuil minimum de ${batchThresholdValue} appliqué avec succès à ${updates.length} article(s).`);
+    setBatchSuccessToast(`Seuil minimum de ${parsed} appliqué avec succès à ${updates.length} article(s).`);
     setTimeout(() => setBatchSuccessToast(null), 4000);
   };
 
@@ -367,11 +383,11 @@ export const StockView: React.FC = () => {
   // Calculate visual gauge percentage and status details
   const getStockHealthDetails = (product: Product) => {
     const stock = product.currentStock;
-    const threshold = Math.max(1, product.alertThreshold);
-    const deficit = threshold - stock;
-    const capacityCeiling = Math.max(threshold * 2.5, stock * 1.2, 10);
+    const threshold = Math.max(0, Number(product.alertThreshold) || 0);
+    const deficit = Math.max(0, threshold - stock);
+    const capacityCeiling = Math.max(Math.max(1, threshold) * 2.5, stock * 1.2, 10);
     const percentage = Math.min(100, Math.round((stock / capacityCeiling) * 100));
-    const thresholdPercentage = Math.min(95, Math.round((threshold / capacityCeiling) * 100));
+    const thresholdPercentage = threshold === 0 ? 0 : Math.min(95, Math.round((threshold / capacityCeiling) * 100));
 
     if (stock <= 0) {
       return {
@@ -1103,16 +1119,28 @@ export const StockView: React.FC = () => {
                             <div className="flex items-center space-x-1 bg-white p-1 rounded-xl border border-blue-400 shadow-sm animate-in fade-in zoom-in-95">
                               <input
                                 type="number"
-                                min="1"
+                                inputMode="numeric"
+                                min="0"
+                                step="1"
                                 autoFocus
                                 value={tempThresholdValue}
-                                onChange={(e) => setTempThresholdValue(Math.max(1, Number(e.target.value)))}
-                                className="w-14 bg-slate-50 border border-slate-300 rounded-lg px-1.5 py-1 text-xs font-black text-slate-900 text-center"
+                                onFocus={(e) => e.currentTarget.select()}
+                                onChange={(e) => setTempThresholdValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveInlineThreshold(product);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setEditingThresholdProductId(null);
+                                  }
+                                }}
+                                className="w-16 bg-slate-50 border border-slate-300 rounded-lg px-1.5 py-1 text-xs font-black text-slate-900 text-center focus:outline-none focus:ring-2 focus:ring-blue-500"
                               />
                               <button
                                 type="button"
                                 onClick={() => handleSaveInlineThreshold(product)}
-                                className="p-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition"
+                                className="p-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition cursor-pointer"
                                 title="Valider le nouveau seuil minimum"
                               >
                                 <Check className="h-3.5 w-3.5" />
@@ -1120,7 +1148,7 @@ export const StockView: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => setEditingThresholdProductId(null)}
-                                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg transition"
+                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg transition cursor-pointer"
                                 title="Annuler"
                               >
                                 <X className="h-3.5 w-3.5" />
@@ -1131,7 +1159,7 @@ export const StockView: React.FC = () => {
                               type="button"
                               onClick={() => {
                                 setEditingThresholdProductId(product.id);
-                                setTempThresholdValue(product.alertThreshold);
+                                setTempThresholdValue(String(product.alertThreshold ?? 0));
                               }}
                               className="group flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 hover:border-blue-400 bg-slate-50 hover:bg-blue-50/50 transition cursor-pointer"
                               title="Cliquer pour ajuster le seuil minimum d'alerte pour cet article"
@@ -1415,23 +1443,26 @@ export const StockView: React.FC = () => {
                 <div className="flex items-center space-x-2">
                   <button
                     type="button"
-                    onClick={() => setBatchThresholdValue(prev => Math.max(1, prev - 1))}
-                    className="p-2.5 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold text-slate-700 transition"
+                    onClick={() => setBatchThresholdValue(prev => String(Math.max(0, (Math.floor(Number(prev)) || 0) - 1)))}
+                    className="p-2.5 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold text-slate-700 transition cursor-pointer"
                   >
                     -
                   </button>
                   <input
                     type="number"
-                    min="1"
+                    inputMode="numeric"
+                    min="0"
+                    step="1"
                     required
                     value={batchThresholdValue}
-                    onChange={(e) => setBatchThresholdValue(Math.max(1, Number(e.target.value)))}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => setBatchThresholdValue(e.target.value)}
                     className="flex-1 bg-slate-50 border border-amber-300 rounded-xl px-3 py-2 text-center text-lg font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
                   />
                   <button
                     type="button"
-                    onClick={() => setBatchThresholdValue(prev => prev + 1)}
-                    className="p-2.5 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold text-slate-700 transition"
+                    onClick={() => setBatchThresholdValue(prev => String((Math.floor(Number(prev)) || 0) + 1))}
+                    className="p-2.5 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold text-slate-700 transition cursor-pointer"
                   >
                     +
                   </button>
@@ -1442,9 +1473,9 @@ export const StockView: React.FC = () => {
                     <button
                       key={val}
                       type="button"
-                      onClick={() => setBatchThresholdValue(val)}
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
-                        batchThresholdValue === val 
+                      onClick={() => setBatchThresholdValue(String(val))}
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md border cursor-pointer ${
+                        batchThresholdValue.trim() !== '' && Number(batchThresholdValue) === val
                           ? 'bg-amber-500 text-white border-amber-500' 
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}

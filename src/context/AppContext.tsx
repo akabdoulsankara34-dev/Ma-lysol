@@ -1012,6 +1012,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [offlineQueue]);
 
+  // Resolve full local document if updateDoc fails with not-found on Firestore
+  const resolveUpsertPayload = useCallback((collectionName: string, docId: string, partialPayload: any) => {
+    if (collectionName === 'products') {
+      const localProd = productsRef.current.find(p => p.id === docId);
+      if (localProd) return { ...localProd, ...partialPayload };
+    } else if (collectionName === 'businesses') {
+      const localBiz = allBusinessesRef.current.find(b => b.id === docId);
+      if (localBiz) return { ...localBiz, ...partialPayload };
+    } else if (collectionName === 'customers') {
+      const localCust = customersRef.current.find(c => c.id === docId);
+      if (localCust) return { ...localCust, ...partialPayload };
+    } else if (collectionName === 'users') {
+      const localUser = allUsersRef.current.find(u => u.id === docId);
+      if (localUser) return { ...localUser, ...partialPayload };
+    }
+    return partialPayload;
+  }, []);
+
+  // Helper to merge remote products snapshot with pending offline product mutations & unconfirmed local businesses
+  const mergeRemoteProductsWithLocal = useCallback((remoteList: Product[]): Product[] => {
+    const prodMap = new Map<string, Product>();
+    const remoteIds = new Set<string>();
+    remoteList.forEach(p => {
+      remoteIds.add(p.id);
+      prodMap.set(p.id, p);
+    });
+
+    const confirmedBizIds = new Set(confirmedCloudBizIdsRef.current);
+    productsRef.current.forEach(localP => {
+      if (!remoteIds.has(localP.id) && !confirmedBizIds.has(localP.businessId)) {
+        prodMap.set(localP.id, localP);
+      }
+    });
+
+    offlineQueueRef.current
+      .filter(m => m.collection === 'products')
+      .forEach(m => {
+        if (m.action === 'set' && m.payload) {
+          prodMap.set(m.docId, { id: m.docId, ...m.payload } as Product);
+        } else if (m.action === 'update' && m.payload) {
+          const base = prodMap.get(m.docId) || productsRef.current.find(p => p.id === m.docId);
+          if (base) {
+            prodMap.set(m.docId, { ...base, ...m.payload });
+          }
+        } else if (m.action === 'delete') {
+          prodMap.delete(m.docId);
+        }
+      });
+
+    return Array.from(prodMap.values());
+  }, []);
+
   // Helper to perform cloud write or queue offline
   const syncMutation = useCallback(async (
     collectionName: string,
@@ -1026,16 +1078,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setTimeout(() => reject(new Error('Network timeout (10s)')), 10000)
         );
 
-        let firestoreTask: Promise<void>;
-        if (action === 'set') {
-          firestoreTask = setDoc(doc(db, collectionName, docId), sanitizeForFirestore(payload));
-        } else if (action === 'update') {
-          firestoreTask = updateDoc(doc(db, collectionName, docId), sanitizeForFirestore(payload));
-        } else {
-          firestoreTask = deleteDoc(doc(db, collectionName, docId));
-        }
+        const performFirestoreWrite = async () => {
+          if (action === 'set') {
+            await setDoc(doc(db, collectionName, docId), sanitizeForFirestore(payload));
+          } else if (action === 'update') {
+            try {
+              await updateDoc(doc(db, collectionName, docId), sanitizeForFirestore(payload));
+            } catch (updateErr: any) {
+              const code = String(updateErr?.code || '').toLowerCase();
+              const msg = String(updateErr?.message || '').toLowerCase();
+              if (code === 'not-found' || msg.includes('no document to update') || msg.includes('not-found')) {
+                const fullPayload = resolveUpsertPayload(collectionName, docId, payload);
+                await setDoc(doc(db, collectionName, docId), sanitizeForFirestore(fullPayload), { merge: true });
+              } else {
+                throw updateErr;
+              }
+            }
+          } else {
+            await deleteDoc(doc(db, collectionName, docId));
+          }
+        };
 
-        await Promise.race([firestoreTask, timeoutPromise]);
+        await Promise.race([performFirestoreWrite(), timeoutPromise]);
         if (collectionName === 'businesses' && action === 'set') {
           markBusinessesConfirmedInCloud([docId]);
         }
@@ -1058,11 +1122,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setOfflineQueue(prev => {
+      if (action === 'update') {
+        const existingSet = prev.find(m => m.collection === collectionName && m.docId === docId && m.action === 'set');
+        if (existingSet && existingSet.payload && payload) {
+          return prev.map(m =>
+            m.id === existingSet.id
+              ? { ...m, payload: { ...m.payload, ...payload }, timestamp: mutationItem.timestamp }
+              : m
+          );
+        }
+        const existingUpdate = prev.find(m => m.collection === collectionName && m.docId === docId && m.action === 'update');
+        if (existingUpdate && existingUpdate.payload && payload) {
+          return prev.map(m =>
+            m.id === existingUpdate.id
+              ? { ...m, payload: { ...m.payload, ...payload }, timestamp: mutationItem.timestamp }
+              : m
+          );
+        }
+      }
       const filtered = prev.filter(m => !(m.collection === collectionName && m.docId === docId && m.action === action));
-      const nextQueue = [...filtered, mutationItem];
-      return nextQueue;
+      return [...filtered, mutationItem];
     });
-  }, [markBusinessesConfirmedInCloud]);
+  }, [markBusinessesConfirmedInCloud, resolveUpsertPayload]);
 
   // Process pending offline mutations
   const processOfflineQueue = useCallback(async () => {
@@ -1088,7 +1169,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               newlyConfirmedBizIds.push(item.docId);
             }
           } else if (item.action === 'update') {
-            await updateDoc(doc(db, item.collection, item.docId), sanitizeForFirestore(item.payload));
+            try {
+              await updateDoc(doc(db, item.collection, item.docId), sanitizeForFirestore(item.payload));
+            } catch (updateErr: any) {
+              const code = String(updateErr?.code || '').toLowerCase();
+              const msg = String(updateErr?.message || '').toLowerCase();
+              if (code === 'not-found' || msg.includes('no document to update') || msg.includes('not-found')) {
+                const fullPayload = resolveUpsertPayload(item.collection, item.docId, item.payload);
+                await setDoc(doc(db, item.collection, item.docId), sanitizeForFirestore(fullPayload), { merge: true });
+              } else {
+                throw updateErr;
+              }
+            }
           } else if (item.action === 'delete') {
             await deleteDoc(doc(db, item.collection, item.docId));
           }
@@ -1123,7 +1215,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isProcessingQueueRef.current = false;
       setIsSyncing(false);
     }
-  }, [markBusinessesConfirmedInCloud]);
+  }, [markBusinessesConfirmedInCloud, resolveUpsertPayload]);
 
   // Online / Offline monitor with active ping probe
   useEffect(() => {
@@ -1396,7 +1488,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             snapshot.forEach(docSnap => {
               list.push({ id: docSnap.id, ...docSnap.data() } as Product);
             });
-            setProducts(list);
+            setProducts(mergeRemoteProductsWithLocal(list));
           }
         }, (err) => handleFirestoreError(err, OperationType.LIST, 'products'));
 
@@ -1546,7 +1638,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubscribeInvoices?.();
       unsubscribeAvoirs?.();
     };
-  }, [isOnline, firebaseAuthUid, processOfflineQueue, reconcileLocalBusinessesToCloud, markBusinessesConfirmedInCloud]);
+  }, [isOnline, firebaseAuthUid, processOfflineQueue, reconcileLocalBusinessesToCloud, markBusinessesConfirmedInCloud, mergeRemoteProductsWithLocal]);
 
   // Manual / On-demand force sync helper (pushes local outbox & missing businesses, pulls fresh server snapshot)
   const forceSyncCloudData = useCallback(async () => {
@@ -1637,7 +1729,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!prodSnap.empty) {
         const pList: Product[] = [];
         prodSnap.forEach(d => pList.push({ id: d.id, ...d.data() } as Product));
-        setProducts(pList);
+        setProducts(mergeRemoteProductsWithLocal(pList));
       }
 
       if (!salesSnap.empty) {
@@ -1710,7 +1802,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       setIsSyncing(false);
     }
-  }, [processOfflineQueue, reconcileLocalBusinessesToCloud, markBusinessesConfirmedInCloud]);
+  }, [processOfflineQueue, reconcileLocalBusinessesToCloud, markBusinessesConfirmedInCloud, mergeRemoteProductsWithLocal]);
 
   // Import & merge JSON backup across devices
   const importBackupData = useCallback(async (rawBackup: any): Promise<{ importedBusinesses: number; importedUsers: number }> => {

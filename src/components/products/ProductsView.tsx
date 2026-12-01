@@ -64,7 +64,11 @@ export const ProductsView: React.FC = () => {
   const { products, addProduct, updateProduct, batchUpdateProducts, archiveProduct, business, currentUser, recordStockMovement } = useApp();
 
   const isOwner = currentUser.role === 'owner' || currentUser.role === 'admin';
-  const isStockManager = currentUser.role === 'stock_manager' || isOwner;
+  const isStockManager =
+    currentUser.role === 'stock_manager' ||
+    currentUser.role === 'manager' ||
+    isOwner ||
+    !!currentUser.permissions?.canAccessStock;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Tous');
@@ -87,7 +91,7 @@ export const ProductsView: React.FC = () => {
   const [formWholesalePrice, setFormWholesalePrice] = useState<number>(0);
   const [formSemiWholesalePrice, setFormSemiWholesalePrice] = useState<number>(0);
   const [formCurrentStock, setFormCurrentStock] = useState<number>(0);
-  const [formAlertThreshold, setFormAlertThreshold] = useState<number>(5);
+  const [formAlertThreshold, setFormAlertThreshold] = useState<string>('5');
   const [formIsPopular, setFormIsPopular] = useState<boolean>(false);
   const [formSupplier, setFormSupplier] = useState('');
 
@@ -161,7 +165,7 @@ export const ProductsView: React.FC = () => {
     setFormWholesalePrice(600);
     setFormSemiWholesalePrice(650);
     setFormCurrentStock(10);
-    setFormAlertThreshold(5);
+    setFormAlertThreshold('5');
     setFormIsPopular(false);
     setFormSupplier('');
     setShowModal(true);
@@ -190,7 +194,7 @@ export const ProductsView: React.FC = () => {
     setFormWholesalePrice(p.wholesalePrice || p.salePrice);
     setFormSemiWholesalePrice(p.semiWholesalePrice || p.salePrice);
     setFormCurrentStock(p.currentStock);
-    setFormAlertThreshold(p.alertThreshold);
+    setFormAlertThreshold(String(p.alertThreshold ?? 0));
     setFormIsPopular(!!p.isPopular);
     setFormSupplier(p.supplier || '');
     setShowModal(true);
@@ -205,6 +209,9 @@ export const ProductsView: React.FC = () => {
       ? (formCustomUnit.trim() || 'Autre')
       : formUnitSelect;
 
+    const rawThreshold = formAlertThreshold.trim() === '' ? 0 : Number(formAlertThreshold);
+    const parsedThreshold = Number.isFinite(rawThreshold) ? Math.max(0, Math.floor(rawThreshold)) : 0;
+
     if (editingProduct) {
       await updateProduct(editingProduct.id, {
         name: formName.trim(),
@@ -216,7 +223,7 @@ export const ProductsView: React.FC = () => {
         salePrice: Number(formSalePrice),
         wholesalePrice: Number(formWholesalePrice) || undefined,
         semiWholesalePrice: Number(formSemiWholesalePrice) || undefined,
-        alertThreshold: Number(formAlertThreshold),
+        alertThreshold: parsedThreshold,
         isPopular: formIsPopular,
         supplier: formSupplier.trim() || undefined,
       });
@@ -232,7 +239,7 @@ export const ProductsView: React.FC = () => {
         wholesalePrice: Number(formWholesalePrice) || undefined,
         semiWholesalePrice: Number(formSemiWholesalePrice) || undefined,
         currentStock: Number(formCurrentStock),
-        alertThreshold: Number(formAlertThreshold),
+        alertThreshold: parsedThreshold,
         isPopular: formIsPopular,
         supplier: formSupplier.trim() || undefined,
         archived: false,
@@ -554,8 +561,21 @@ export const ProductsView: React.FC = () => {
                           }`}>
                             {p.currentStock} {p.unit}
                           </span>
-                          {isLowStock && (
-                            <span className="text-[10px] text-amber-600 font-medium hidden sm:inline">
+                          {isStockManager ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEdit(p)}
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border transition cursor-pointer ${
+                                isLowStock
+                                  ? 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100'
+                                  : 'text-slate-500 bg-slate-50 border-slate-200 hover:border-blue-300 hover:text-blue-700'
+                              }`}
+                              title="Cliquer pour modifier le seuil d'alerte de cet article"
+                            >
+                              Seuil: {p.alertThreshold}
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-slate-400 font-medium hidden sm:inline">
                               (Seuil: {p.alertThreshold})
                             </span>
                           )}
@@ -873,10 +893,13 @@ export const ProductsView: React.FC = () => {
                     </label>
                     <input
                       type="number"
-                      min="1"
+                      inputMode="numeric"
+                      min="0"
+                      step="1"
                       required
                       value={formAlertThreshold}
-                      onChange={(e) => setFormAlertThreshold(Math.max(1, Number(e.target.value)))}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setFormAlertThreshold(e.target.value)}
                       className="w-full bg-white border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs font-black text-amber-950 focus:ring-2 focus:ring-amber-500"
                     />
                     <p className="text-[10px] text-slate-500 mt-1">
