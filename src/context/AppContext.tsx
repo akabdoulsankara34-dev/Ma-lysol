@@ -1064,6 +1064,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return Array.from(prodMap.values());
   }, []);
 
+  // Helper to merge remote stock_movements snapshot with pending offline movement mutations
+  const mergeRemoteStockMovementsWithLocal = useCallback((remoteList: StockMovement[]): StockMovement[] => {
+    const movMap = new Map<string, StockMovement>();
+    const remoteIds = new Set<string>();
+    remoteList.forEach(m => {
+      remoteIds.add(m.id);
+      movMap.set(m.id, m);
+    });
+
+    const confirmedBizIds = new Set(confirmedCloudBizIdsRef.current);
+    stockMovementsRef.current.forEach(localM => {
+      if (!remoteIds.has(localM.id) && !confirmedBizIds.has(localM.businessId)) {
+        movMap.set(localM.id, localM);
+      }
+    });
+
+    offlineQueueRef.current
+      .filter(m => m.collection === 'stock_movements')
+      .forEach(m => {
+        if (m.action === 'set' && m.payload) {
+          movMap.set(m.docId, { id: m.docId, ...m.payload } as StockMovement);
+        } else if (m.action === 'delete') {
+          movMap.delete(m.docId);
+        }
+      });
+
+    return Array.from(movMap.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, []);
+
   // Helper to perform cloud write or queue offline
   const syncMutation = useCallback(async (
     collectionName: string,
@@ -1536,7 +1567,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             snapshot.forEach(docSnap => {
               list.push({ id: docSnap.id, ...docSnap.data() } as StockMovement);
             });
-            setStockMovements(list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+            setStockMovements(mergeRemoteStockMovementsWithLocal(list));
           }
         }, (err) => handleFirestoreError(err, OperationType.LIST, 'stock_movements'));
 
@@ -1638,7 +1669,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubscribeInvoices?.();
       unsubscribeAvoirs?.();
     };
-  }, [isOnline, firebaseAuthUid, processOfflineQueue, reconcileLocalBusinessesToCloud, markBusinessesConfirmedInCloud, mergeRemoteProductsWithLocal]);
+  }, [isOnline, firebaseAuthUid, processOfflineQueue, reconcileLocalBusinessesToCloud, markBusinessesConfirmedInCloud, mergeRemoteProductsWithLocal, mergeRemoteStockMovementsWithLocal]);
 
   // Manual / On-demand force sync helper (pushes local outbox & missing businesses, pulls fresh server snapshot)
   const forceSyncCloudData = useCallback(async () => {
@@ -1753,7 +1784,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!movSnap.empty) {
         const smList: StockMovement[] = [];
         movSnap.forEach(d => smList.push({ id: d.id, ...d.data() } as StockMovement));
-        setStockMovements(smList.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+        setStockMovements(mergeRemoteStockMovementsWithLocal(smList));
       }
 
       if (!expSnap.empty) {
@@ -1802,7 +1833,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       setIsSyncing(false);
     }
-  }, [processOfflineQueue, reconcileLocalBusinessesToCloud, markBusinessesConfirmedInCloud, mergeRemoteProductsWithLocal]);
+  }, [processOfflineQueue, reconcileLocalBusinessesToCloud, markBusinessesConfirmedInCloud, mergeRemoteProductsWithLocal, mergeRemoteStockMovementsWithLocal]);
 
   // Import & merge JSON backup across devices
   const importBackupData = useCallback(async (rawBackup: any): Promise<{ importedBusinesses: number; importedUsers: number }> => {
@@ -2848,7 +2879,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recordAsExpense?: boolean;
     }
   ) => {
-    const prod = products.find(p => p.id === productId);
+    const prod = productsRef.current.find(p => p.id === productId);
     if (!prod) return;
 
     const prevStock = prod.currentStock;
@@ -2880,8 +2911,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createdAt: nowIso,
     };
 
-    setStockMovements(prev => [newMovement, ...prev]);
-
     // Apply product updates (stock + optional price, expiry, lot, supplier)
     const productUpdates: Partial<Product> = { currentStock: nextStock };
     if (extraOptions?.newPurchasePrice !== undefined && extraOptions.newPurchasePrice > 0) {
@@ -2897,28 +2926,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       productUpdates.supplier = extraOptions.supplier || undefined;
     }
 
-    await updateProduct(productId, productUpdates);
-    await syncMutation('stock_movements', movementId, 'set', newMovement, `Mouvement stock ${prod.name}`);
+    // Commit local state and refs synchronously before awaiting cloud writes
+    const nextProducts = productsRef.current.map(p =>
+      p.id === productId ? { ...p, ...productUpdates } : p
+    );
+    productsRef.current = nextProducts;
+    setProducts(nextProducts);
+
+    const nextMovements = [newMovement, ...stockMovementsRef.current];
+    stockMovementsRef.current = nextMovements;
+    setStockMovements(nextMovements);
+
+    const syncTasks: Promise<void>[] = [
+      syncMutation('products', productId, 'update', productUpdates, `Modification produit ${productId}`),
+      syncMutation('stock_movements', movementId, 'set', newMovement, `Mouvement stock ${prod.name}`),
+    ];
 
     // If requested and loss occurred, record as financial loss in expenses
     if (extraOptions?.recordAsExpense && (type === 'damaged_loss' || type === 'expired_loss')) {
       const lostQty = Math.max(0, prevStock - nextStock);
       const lossCost = lostQty * (prod.purchasePrice || 0);
       if (lossCost > 0) {
-        try {
-          await addExpense({
+        syncTasks.push(
+          addExpense({
             category: 'other',
             customCategory: type === 'damaged_loss' ? 'Perte Casse / Avarie' : 'Perte Péremption / DLC Dépassée',
             amount: lossCost,
             paymentMethod: 'cash',
             beneficiary: `Sortie stock : ${prod.name}`,
             notes: `Perte sur ${lostQty} ${prod.unit} (${reason}). Enregistré par ${currentUser.name}`
-          });
-        } catch (e) {
-          console.warn('Auto expense recording error on damaged/expired stock:', e);
-        }
+          }).then(() => undefined).catch((e) => {
+            console.warn('Auto expense recording error on damaged/expired stock:', e);
+          })
+        );
       }
     }
+
+    await Promise.all(syncTasks);
   };
 
   // Customer Management

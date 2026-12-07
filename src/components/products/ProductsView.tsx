@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Product } from '../../types';
 import { BarcodeScanner } from '../BarcodeScanner';
@@ -130,6 +130,10 @@ export const ProductsView: React.FC = () => {
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
   const [restockQty, setRestockQty] = useState<string>('10');
   const [restockReason, setRestockReason] = useState<string>('Livraison fournisseur');
+  const [isSubmittingRestock, setIsSubmittingRestock] = useState<boolean>(false);
+  const isSubmittingRestockRef = useRef<boolean>(false);
+  const [isSubmittingProduct, setIsSubmittingProduct] = useState<boolean>(false);
+  const isSubmittingProductRef = useRef<boolean>(false);
 
   // Extract categories
   const categories = useMemo(() => {
@@ -153,6 +157,8 @@ export const ProductsView: React.FC = () => {
 
   // Open modal for new
   const handleOpenAdd = () => {
+    isSubmittingProductRef.current = false;
+    setIsSubmittingProduct(false);
     setEditingProduct(null);
     setFormName('');
     setFormSku(`ART-${Math.floor(1000 + Math.random() * 9000)}`);
@@ -173,6 +179,8 @@ export const ProductsView: React.FC = () => {
 
   // Open modal for edit
   const handleOpenEdit = (p: Product) => {
+    isSubmittingProductRef.current = false;
+    setIsSubmittingProduct(false);
     setEditingProduct(p);
     setFormName(p.name);
     setFormSku(p.sku);
@@ -202,7 +210,11 @@ export const ProductsView: React.FC = () => {
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingProductRef.current) return;
     if (!formName.trim() || formSalePrice <= 0) return;
+
+    isSubmittingProductRef.current = true;
+    setIsSubmittingProduct(true);
 
     // Resolve final unit (preset, existing custom, or user-defined custom unit)
     const finalUnit = formUnitSelect === 'Autre'
@@ -212,54 +224,78 @@ export const ProductsView: React.FC = () => {
     const rawThreshold = formAlertThreshold.trim() === '' ? 0 : Number(formAlertThreshold);
     const parsedThreshold = Number.isFinite(rawThreshold) ? Math.max(0, Math.floor(rawThreshold)) : 0;
 
-    if (editingProduct) {
-      await updateProduct(editingProduct.id, {
-        name: formName.trim(),
-        sku: formSku.trim(),
-        barcode: formBarcode.trim() || undefined,
-        category: formCategory,
-        unit: finalUnit,
-        purchasePrice: Number(formPurchasePrice),
-        salePrice: Number(formSalePrice),
-        wholesalePrice: Number(formWholesalePrice) || undefined,
-        semiWholesalePrice: Number(formSemiWholesalePrice) || undefined,
-        alertThreshold: parsedThreshold,
-        isPopular: formIsPopular,
-        supplier: formSupplier.trim() || undefined,
-      });
-    } else {
-      await addProduct({
-        name: formName.trim(),
-        sku: formSku.trim(),
-        barcode: formBarcode.trim() || undefined,
-        category: formCategory,
-        unit: finalUnit,
-        purchasePrice: Number(formPurchasePrice),
-        salePrice: Number(formSalePrice),
-        wholesalePrice: Number(formWholesalePrice) || undefined,
-        semiWholesalePrice: Number(formSemiWholesalePrice) || undefined,
-        currentStock: Number(formCurrentStock),
-        alertThreshold: parsedThreshold,
-        isPopular: formIsPopular,
-        supplier: formSupplier.trim() || undefined,
-        archived: false,
-      });
-    }
+    const savePromise = editingProduct
+      ? updateProduct(editingProduct.id, {
+          name: formName.trim(),
+          sku: formSku.trim(),
+          barcode: formBarcode.trim() || undefined,
+          category: formCategory,
+          unit: finalUnit,
+          purchasePrice: Number(formPurchasePrice),
+          salePrice: Number(formSalePrice),
+          wholesalePrice: Number(formWholesalePrice) || undefined,
+          semiWholesalePrice: Number(formSemiWholesalePrice) || undefined,
+          alertThreshold: parsedThreshold,
+          isPopular: formIsPopular,
+          supplier: formSupplier.trim() || undefined,
+        })
+      : addProduct({
+          name: formName.trim(),
+          sku: formSku.trim(),
+          barcode: formBarcode.trim() || undefined,
+          category: formCategory,
+          unit: finalUnit,
+          purchasePrice: Number(formPurchasePrice),
+          salePrice: Number(formSalePrice),
+          wholesalePrice: Number(formWholesalePrice) || undefined,
+          semiWholesalePrice: Number(formSemiWholesalePrice) || undefined,
+          currentStock: Number(formCurrentStock),
+          alertThreshold: parsedThreshold,
+          isPopular: formIsPopular,
+          supplier: formSupplier.trim() || undefined,
+          archived: false,
+        });
 
     setShowModal(false);
+
+    try {
+      await savePromise;
+    } catch (err) {
+      console.warn('Product save sync notice:', err);
+    } finally {
+      isSubmittingProductRef.current = false;
+      setIsSubmittingProduct(false);
+    }
   };
 
   const handleExecuteRestock = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRestockRef.current) return;
     const parsedQty = Math.floor(Number(restockQty.trim()));
     if (!restockProduct || !Number.isFinite(parsedQty) || parsedQty <= 0) return;
-    await recordStockMovement(
-      restockProduct.id,
+
+    isSubmittingRestockRef.current = true;
+    setIsSubmittingRestock(true);
+    const targetId = restockProduct.id;
+    const targetReason = restockReason.trim() || 'Approvisionnement';
+
+    const restockPromise = recordStockMovement(
+      targetId,
       'in_purchase',
       parsedQty,
-      restockReason.trim() || 'Approvisionnement'
+      targetReason
     );
+
     setRestockProduct(null);
+
+    try {
+      await restockPromise;
+    } catch (err) {
+      console.warn('Quick restock sync notice:', err);
+    } finally {
+      isSubmittingRestockRef.current = false;
+      setIsSubmittingRestock(false);
+    }
   };
 
   // Products without barcodes count
@@ -613,6 +649,8 @@ export const ProductsView: React.FC = () => {
                         {isStockManager && !p.archived && (
                           <button
                             onClick={() => {
+                              isSubmittingRestockRef.current = false;
+                              setIsSubmittingRestock(false);
                               setRestockProduct(p);
                               setRestockQty('10');
                             }}
@@ -948,9 +986,10 @@ export const ProductsView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs"
+                  disabled={isSubmittingProduct}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  {editingProduct ? 'Mettre à jour' : 'Enregistrer'}
+                  {isSubmittingProduct ? 'Enregistrement...' : editingProduct ? 'Mettre à jour' : 'Enregistrer'}
                 </button>
               </div>
             </form>
@@ -1025,9 +1064,10 @@ export const ProductsView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs"
+                  disabled={isSubmittingRestock}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  Valider l'entrée
+                  {isSubmittingRestock ? 'Validation...' : "Valider l'entrée"}
                 </button>
               </div>
             </form>

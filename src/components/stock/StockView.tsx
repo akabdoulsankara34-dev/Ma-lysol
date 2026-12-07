@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Product, StockMovementType } from '../../types';
 import { 
@@ -88,6 +88,8 @@ export const StockView: React.FC = () => {
   const [batchCategory, setBatchCategory] = useState<string>('');
   const [batchThresholdValue, setBatchThresholdValue] = useState<string>('10');
   const [batchSuccessToast, setBatchSuccessToast] = useState<string | null>(null);
+  const [isSubmittingMovement, setIsSubmittingMovement] = useState<boolean>(false);
+  const isSubmittingMovementRef = useRef<boolean>(false);
 
   // Extract categories for filters
   const categories = useMemo(() => {
@@ -205,6 +207,8 @@ export const StockView: React.FC = () => {
 
   // Open Quick Restock Modal (+)
   const handleOpenRestockModal = (product: Product) => {
+    isSubmittingMovementRef.current = false;
+    setIsSubmittingMovement(false);
     setSelectedProductId(product.id);
     setMovementMode('in');
     setMovementType('in_purchase');
@@ -222,6 +226,8 @@ export const StockView: React.FC = () => {
 
   // Open Quick Loss / Damaged / Expired Modal (-)
   const handleOpenLossModal = (product: Product, defaultLoss: 'broken' | 'expired' = 'broken') => {
+    isSubmittingMovementRef.current = false;
+    setIsSubmittingMovement(false);
     setSelectedProductId(product.id);
     setMovementMode('out');
     setLossReasonType(defaultLoss);
@@ -265,6 +271,7 @@ export const StockView: React.FC = () => {
   // Save new stock movement (+ / - / =)
   const handleSaveMovement = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingMovementRef.current) return;
     if (!selectedProductId) return;
 
     const prod = products.find(p => p.id === selectedProductId);
@@ -306,7 +313,16 @@ export const StockView: React.FC = () => {
 
     if (movementMode !== 'inventory' && qty <= 0) return;
 
-    await recordStockMovement(
+    isSubmittingMovementRef.current = true;
+    setIsSubmittingMovement(true);
+
+    const toastLabel = movementMode === 'in'
+      ? `+${qty} ${prod.unit} approvisionné(s)`
+      : movementMode === 'out'
+      ? `-${qty} ${prod.unit} déstocké(s) (${reason})`
+      : `Stock réaligné à ${qty} ${prod.unit}`;
+
+    const movementPromise = recordStockMovement(
       selectedProductId,
       targetType,
       qty,
@@ -320,17 +336,20 @@ export const StockView: React.FC = () => {
       }
     );
 
-    const toastLabel = movementMode === 'in' 
-      ? `+${qty} ${prod.unit} approvisionné(s)`
-      : movementMode === 'out'
-      ? `-${qty} ${prod.unit} déstocké(s) (${reason})`
-      : `Stock réaligné à ${qty} ${prod.unit}`;
-
+    // Local state & refs are committed synchronously by recordStockMovement; close modal immediately to prevent double-submit or network freeze
+    setShowMovementModal(false);
+    setMovementReason('');
     setBatchSuccessToast(`Opération effectuée : ${prod.name} (${toastLabel})`);
     setTimeout(() => setBatchSuccessToast(null), 4000);
 
-    setShowMovementModal(false);
-    setMovementReason('');
+    try {
+      await movementPromise;
+    } catch (err) {
+      console.warn('Background stock movement sync notice:', err);
+    } finally {
+      isSubmittingMovementRef.current = false;
+      setIsSubmittingMovement(false);
+    }
   };
 
   // Batch threshold update
@@ -512,6 +531,8 @@ export const StockView: React.FC = () => {
             id="btn-new-stock-in"
             type="button"
             onClick={() => {
+              isSubmittingMovementRef.current = false;
+              setIsSubmittingMovement(false);
               if (products.length > 0) setSelectedProductId(products[0].id);
               setMovementMode('in');
               setMovementType('in_purchase');
@@ -535,6 +556,8 @@ export const StockView: React.FC = () => {
             id="btn-new-stock-out-loss"
             type="button"
             onClick={() => {
+              isSubmittingMovementRef.current = false;
+              setIsSubmittingMovement(false);
               if (products.length > 0) setSelectedProductId(products[0].id);
               setMovementMode('out');
               setLossReasonType('broken');
@@ -2189,7 +2212,8 @@ export const StockView: React.FC = () => {
 
                 <button
                   type="submit"
-                  className={`px-5 py-2.5 text-white text-xs sm:text-sm font-black rounded-xl shadow-md transition flex items-center space-x-2 cursor-pointer ${
+                  disabled={isSubmittingMovement}
+                  className={`px-5 py-2.5 text-white text-xs sm:text-sm font-black rounded-xl shadow-md transition flex items-center space-x-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
                     movementMode === 'in'
                       ? 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800'
                       : movementMode === 'out'
@@ -2201,9 +2225,13 @@ export const StockView: React.FC = () => {
                   {movementMode === 'out' && <MinusCircle className="h-4 w-4" />}
                   {movementMode === 'inventory' && <ClipboardCheck className="h-4 w-4" />}
                   <span>
-                    {movementMode === 'in' && 'Valider l\'Entrée (+)'}
-                    {movementMode === 'out' && 'Valider la Perte / Déstockage (-)'}
-                    {movementMode === 'inventory' && 'Régulariser l\'Inventaire (=)'}
+                    {isSubmittingMovement
+                      ? 'Validation en cours...'
+                      : movementMode === 'in'
+                      ? "Valider l'Entrée (+)"
+                      : movementMode === 'out'
+                      ? 'Valider la Perte / Déstockage (-)'
+                      : "Régulariser l'Inventaire (=)"}
                   </span>
                 </button>
               </div>
