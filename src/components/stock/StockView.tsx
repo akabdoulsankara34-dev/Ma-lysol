@@ -36,10 +36,13 @@ import {
   Trash2
 } from 'lucide-react';
 
+import { InventoryAuditTab } from './InventoryAuditTab';
+
 export const StockView: React.FC = () => {
   const { 
     products, 
-    stockMovements, 
+    stockMovements,
+    inventorySessions,
     recordStockMovement, 
     updateProduct, 
     batchUpdateProducts, 
@@ -47,8 +50,9 @@ export const StockView: React.FC = () => {
     currentUser 
   } = useApp();
 
-  // Sub-navigation view: 'inventory' (Etat des stocks avec indicateurs visuels) ou 'movements' (Journal)
-  const [activeSubTab, setActiveSubTab] = useState<'inventory' | 'movements'>('inventory');
+  // Sub-navigation view: 'inventory' (Etat des stocks), 'audit' (Inventaire Réel vs Virtuel) ou 'movements' (Journal)
+  const [activeSubTab, setActiveSubTab] = useState<'inventory' | 'audit' | 'movements'>('inventory');
+  const [openCreateAuditKey, setOpenCreateAuditKey] = useState(0);
 
   // Inventory Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -526,6 +530,21 @@ export const StockView: React.FC = () => {
             <span>Bon de Réappro ({allNeedingRestock.length})</span>
           </button>
 
+          {/* New Real vs Virtual Inventory Audit button */}
+          <button
+            id="btn-new-inventory-audit"
+            type="button"
+            onClick={() => {
+              setActiveSubTab('audit');
+              setOpenCreateAuditKey(prev => prev + 1);
+            }}
+            className="flex items-center space-x-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3.5 py-2 rounded-xl font-bold text-xs sm:text-sm shadow-xs transition cursor-pointer"
+            title="Lancer un inventaire comparant le stock réel au stock virtuel"
+          >
+            <ClipboardCheck className="h-4 w-4" />
+            <span>Inventaire (=)</span>
+          </button>
+
           {/* Approvisionnement (+) button */}
           <button
             id="btn-new-stock-in"
@@ -784,12 +803,12 @@ export const StockView: React.FC = () => {
         </div>
       )}
 
-      {/* Sub-Tabs: Navigation between 'État des Stocks & Seuils' and 'Journal des Mouvements' */}
-      <div className="flex items-center space-x-2 border-b border-slate-200 pb-2">
+      {/* Sub-Tabs: Navigation between 'État des Stocks', 'Inventaire Réel vs Virtuel' and 'Journal des Mouvements' */}
+      <div className="flex items-center space-x-2 border-b border-slate-200 pb-2 overflow-x-auto scrollbar-none">
         <button
           type="button"
           onClick={() => setActiveSubTab('inventory')}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition cursor-pointer ${
+          className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition shrink-0 cursor-pointer ${
             activeSubTab === 'inventory'
               ? 'bg-blue-600 text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -808,8 +827,34 @@ export const StockView: React.FC = () => {
 
         <button
           type="button"
+          onClick={() => setActiveSubTab('audit')}
+          className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition shrink-0 cursor-pointer ${
+            activeSubTab === 'audit'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <ClipboardCheck className="h-4 w-4" />
+          <span>Inventaire Réel vs Virtuel</span>
+          {inventorySessions.filter(s => s.status === 'in_progress').length > 0 ? (
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+              activeSubTab === 'audit' ? 'bg-white text-indigo-700' : 'bg-amber-100 text-amber-900'
+            }`}>
+              {inventorySessions.filter(s => s.status === 'in_progress').length} en cours
+            </span>
+          ) : (
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+              activeSubTab === 'audit' ? 'bg-white text-indigo-700' : 'bg-slate-100 text-slate-600'
+            }`}>
+              {inventorySessions.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveSubTab('movements')}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition cursor-pointer ${
+          className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition shrink-0 cursor-pointer ${
             activeSubTab === 'movements'
               ? 'bg-blue-600 text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -1379,6 +1424,17 @@ export const StockView: React.FC = () => {
           </div>
 
         </div>
+      )}
+
+      {/* SUB-TAB 2: REAL VS VIRTUAL INVENTORY AUDITS */}
+      {activeSubTab === 'audit' && (
+        <InventoryAuditTab
+          openCreateRequestKey={openCreateAuditKey}
+          onShowToast={(msg) => {
+            setBatchSuccessToast(msg);
+            setTimeout(() => setBatchSuccessToast(null), 4000);
+          }}
+        />
       )}
 
       {/* MODAL 1: BATCH THRESHOLD CONFIGURATOR */}

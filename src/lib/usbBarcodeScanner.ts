@@ -94,8 +94,9 @@ export function stripAimAndControlChars(str: string): string {
   if (!str) return '';
   // Strip non-printable ASCII control chars
   let cleaned = str.replace(/[\x00-\x1F\x7F]/g, '');
-  // Strip AIM prefix if present (']' followed by 1 to 3 alphanumeric characters)
-  cleaned = cleaned.replace(/^\][a-zA-Z0-9]{1,3}/, '');
+  // Strip standard 3-char AIM Symbology Identifier if present (']' + 1 letter + 1 modifier digit/char, e.g. ]E0, ]C1, ]Q1)
+  // Previously {1,3} was greedy and ate the first digit of the barcode (e.g. ]E0618... -> 18...)
+  cleaned = cleaned.replace(/^\][a-zA-Z][0-9]/, '');
   return cleaned.trim();
 }
 
@@ -498,9 +499,8 @@ class UsbBarcodeScannerService {
     if (this.isInitialized) return;
     this.isInitialized = true;
 
-    // Use capture phase on BOTH window and document to intercept scanner keys before inputs consume them
+    // Use a single capture-phase listener on window (registering on both window and document caused every keystroke to fire twice!)
     window.addEventListener('keydown', this.handleKeyDown, { capture: true, passive: false });
-    document.addEventListener('keydown', this.handleKeyDown, { capture: true, passive: false });
 
     // Window focus tracking
     window.addEventListener('focus', () => this.setWindowFocused(true));
@@ -516,6 +516,24 @@ class UsbBarcodeScannerService {
 
   private lastCommittedCode = '';
   private lastCommittedTime = 0;
+
+  private setNativeInputValue(inputElem: HTMLInputElement | HTMLTextAreaElement, value: string) {
+    try {
+      const proto = inputElem.tagName === 'TEXTAREA'
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (descriptor && descriptor.set) {
+        descriptor.set.call(inputElem, value);
+      } else {
+        inputElem.value = value;
+      }
+    } catch {
+      inputElem.value = value;
+    }
+    inputElem.dispatchEvent(new Event('input', { bubbles: true }));
+    inputElem.dispatchEvent(new Event('change', { bubbles: true }));
+  }
 
   private commitScan = (terminator: 'enter' | 'tab' | 'timeout' | 'manual', originatingEvent?: KeyboardEvent) => {
     if (this.autoSubmitTimer) {
@@ -547,14 +565,16 @@ class UsbBarcodeScannerService {
       ? burstIntervals.reduce((a, b) => a + b, 0) / burstIntervals.length 
       : 0;
 
-    // Check if the sequence looks like a hardware scanner:
-    // Physical barcode scanners send characters with extreme burst speed (<= 50ms average).
-    // Human typists cannot type multiple characters with average interval under 55ms.
-    const isHardwareSpeed = avgInterval <= 65;
-    const isFastRatio = burstIntervals.length > 0 ? (burstIntervals.filter(d => d <= 55).length / burstIntervals.length) >= 0.7 : true;
+    // Physical barcode scanners send characters in rapid bursts.
+    // Inside inputs, stay strict (<= 65ms average, or <= 85ms with >= 80% fast intervals for Bluetooth scanners).
+    const fastRatioStrict = burstIntervals.length > 0
+      ? burstIntervals.filter(d => d <= 55).length / burstIntervals.length
+      : 1;
+    const isHardwareSpeed = avgInterval <= 65 || (avgInterval <= 85 && fastRatioStrict >= 0.8 && this.keyBuffer.length >= 6);
+    const isFastRatio = burstIntervals.length > 0 ? (burstIntervals.filter(d => d <= 60).length / burstIntervals.length) >= 0.7 : true;
 
     const target = (originatingEvent?.target || document.activeElement) as HTMLElement | null;
-    const isInsideInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || (target as any).isContentEditable);
+    const isInsideInput = !!(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable));
 
     // If user is typing inside an input field, it MUST be a hardware burst to be considered a scan.
     // If it's normal human typing, abort immediately and DO NOT modify the input!
@@ -565,7 +585,7 @@ class UsbBarcodeScannerService {
       return;
     }
 
-    if (terminator === 'timeout' && (!isHardwareSpeed || this.keyBuffer.length < this.settings.minBarcodeLength)) {
+    if (terminator === 'timeout' && (isInsideInput || !isHardwareSpeed || this.keyBuffer.length < this.settings.minBarcodeLength)) {
       this.keyBuffer = [];
       return;
     }
@@ -627,21 +647,17 @@ class UsbBarcodeScannerService {
       }
 
       // Only clean up the input if the text in it actually matches or ends with the scanned barcode
-      if (isInsideInput) {
-        const inputElem = target as HTMLInputElement;
+      if (isInsideInput && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        const inputElem = target as HTMLInputElement | HTMLTextAreaElement;
         const val = inputElem.value || '';
         const matchesBarcode = val === rawBarcode || val === finalDecoded;
         const endsWithBarcode = (rawBarcode && val.endsWith(rawBarcode)) || (finalDecoded && val.endsWith(finalDecoded));
 
         if (matchesBarcode) {
-          inputElem.value = '';
-          inputElem.dispatchEvent(new Event('input', { bubbles: true }));
-          inputElem.dispatchEvent(new Event('change', { bubbles: true }));
+          this.setNativeInputValue(inputElem, '');
         } else if (endsWithBarcode) {
           const toRemove = (rawBarcode && val.endsWith(rawBarcode)) ? rawBarcode.length : finalDecoded.length;
-          inputElem.value = val.slice(0, -toRemove);
-          inputElem.dispatchEvent(new Event('input', { bubbles: true }));
-          inputElem.dispatchEvent(new Event('change', { bubbles: true }));
+          this.setNativeInputValue(inputElem, val.slice(0, -toRemove));
         }
       }
 
@@ -666,13 +682,24 @@ class UsbBarcodeScannerService {
   private handleKeyDown = (e: KeyboardEvent) => {
     if (!this.settings.enabled) return;
 
+    // Ignore held-down key auto-repeats and IME composition events
+    if (e.repeat || e.isComposing) return;
+
     // Ignore modifier keys alone
-    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) {
+    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'NumLock', 'ScrollLock', 'Dead', 'Unidentified'].includes(e.key)) {
+      return;
+    }
+
+    // Navigation/editing keys cancel any pending scan buffer
+    if (['Backspace', 'Delete', 'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
+      this.keyBuffer = [];
+      if (this.autoSubmitTimer) clearTimeout(this.autoSubmitTimer);
+      if (this.bufferExpiryTimer) clearTimeout(this.bufferExpiryTimer);
       return;
     }
 
     const target = (e.target || document.activeElement) as HTMLElement | null;
-    const isTargetInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || (target as any).isContentEditable);
+    const isTargetInput = !!(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable));
 
     const now = performance.now();
 
@@ -702,9 +729,11 @@ class UsbBarcodeScannerService {
 
       // If user is inside an input, verify if the buffer was a rapid hardware burst
       if (isTargetInput) {
-        const intervals = this.keyBuffer.length > 1 ? this.keyBuffer.slice(1).map((k, idx) => k.time - this.keyBuffer[idx].time) : [];
+        const rawIntervals = this.keyBuffer.length > 1 ? this.keyBuffer.slice(1).map((k, idx) => k.time - this.keyBuffer[idx].time) : [];
+        const intervals = rawIntervals.length >= 3 ? rawIntervals.slice(1) : rawIntervals;
         const avg = intervals.length > 0 ? intervals.reduce((a, b) => a + b, 0) / intervals.length : 0;
-        const isHardwareBurst = avg <= 65 && this.keyBuffer.length >= this.settings.minBarcodeLength;
+        const fastRatio = intervals.length > 0 ? intervals.filter(d => d <= 55).length / intervals.length : 1;
+        const isHardwareBurst = this.keyBuffer.length >= this.settings.minBarcodeLength && (avg <= 65 || (avg <= 85 && fastRatio >= 0.8 && this.keyBuffer.length >= 6));
 
         if (!isHardwareBurst) {
           // Normal human pressed Enter on an input - let the input handle it naturally!
@@ -754,8 +783,8 @@ class UsbBarcodeScannerService {
           this.keyBuffer = [];
         }
 
-        // If inside an input field and typing interval is human speed (> 70ms), reset buffer
-        if (isTargetInput && intervalWithLast > 70) {
+        // If inside an input field and typing interval is human speed (> 90ms), reset buffer
+        if (isTargetInput && intervalWithLast > 90) {
           this.keyBuffer = [];
         }
       }
@@ -784,9 +813,9 @@ class UsbBarcodeScannerService {
       }
 
       // Reset auto-commit timeout for hardware scanners WITHOUT Enter suffix
-      // Never auto-submit on timeout if the user is inside an input field unless it's a confirmed fast burst!
+      // Never auto-submit on timeout while typing inside an input field!
       if (this.autoSubmitTimer) clearTimeout(this.autoSubmitTimer);
-      if (this.settings.autoSubmitOnTimeout && this.keyBuffer.length >= this.settings.minBarcodeLength) {
+      if (!isTargetInput && this.settings.autoSubmitOnTimeout && this.keyBuffer.length >= this.settings.minBarcodeLength) {
         this.autoSubmitTimer = setTimeout(() => {
           this.commitScan('timeout');
         }, this.settings.suffixTimeoutMs);

@@ -97,26 +97,84 @@ export const ProductsView: React.FC = () => {
 
   // Scanner State
   const [showScanner, setShowScanner] = useState(false);
-  const [scannerTarget, setScannerTarget] = useState<'search' | 'form'>('search');
+  const [scannerTarget, setScannerTarget] = useState<'search' | 'form' | 'quick_assign'>('search');
   const [quickScanProduct, setQuickScanProduct] = useState<Product | null>(null);
+  const [scanNotice, setScanNotice] = useState<{ type: 'success' | 'info' | 'warning'; text: string } | null>(null);
+  const scanNoticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showProductScanNotice = (text: string, type: 'success' | 'info' | 'warning' = 'success') => {
+    if (scanNoticeTimeoutRef.current) clearTimeout(scanNoticeTimeoutRef.current);
+    setScanNotice({ type, text });
+    scanNoticeTimeoutRef.current = setTimeout(() => setScanNotice(null), 4500);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (scanNoticeTimeoutRef.current) clearTimeout(scanNoticeTimeoutRef.current);
+    };
+  }, []);
+
+  // Pre-fill Add Product modal if redirected from POS with an unassigned scanned barcode
+  useEffect(() => {
+    try {
+      const pendingBarcode = sessionStorage.getItem('bizpilot_pending_new_barcode');
+      if (pendingBarcode && isStockManager) {
+        sessionStorage.removeItem('bizpilot_pending_new_barcode');
+        const cleanCode = stripAimAndControlChars(pendingBarcode).trim();
+        if (cleanCode) {
+          isSubmittingProductRef.current = false;
+          setIsSubmittingProduct(false);
+          setEditingProduct(null);
+          setFormName('');
+          setFormSku(cleanCode);
+          setFormBarcode(cleanCode);
+          setFormCategory('Épicerie');
+          setFormUnitSelect('Pièce');
+          setFormCustomUnit('');
+          setFormPurchasePrice(500);
+          setFormSalePrice(700);
+          setFormWholesalePrice(600);
+          setFormSemiWholesalePrice(650);
+          setFormCurrentStock(10);
+          setFormAlertThreshold('5');
+          setFormIsPopular(false);
+          setFormSupplier('');
+          setShowModal(true);
+          showProductScanNotice(`Code-barres "${cleanCode}" prêt à être enregistré sur le nouvel article.`, 'info');
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // USB Barcode Scanner listener on Products / Catalog page
   useEffect(() => {
     const unsubscribe = usbBarcodeScanner.subscribe((scannedCode, scanInfo) => {
-      usbBarcodeScanner.playBeep();
+      // Do not interfere with BatchBarcodeModal (Chrono-Scan) or camera scanner modal
+      if (showBatchBarcodeModal || showScanner) return;
+
       const cleanCode = stripAimAndControlChars(scanInfo?.decoded || scannedCode).trim();
+      if (!cleanCode) return;
+
+      usbBarcodeScanner.playBeep();
       if (quickScanProduct) {
         updateProduct(quickScanProduct.id, { barcode: cleanCode });
+        showProductScanNotice(`Code "${cleanCode}" attribué à ${quickScanProduct.name}.`, 'success');
         setQuickScanProduct(null);
       } else if (showModal) {
         setFormBarcode(cleanCode);
-        setFormSku(prev => !prev || prev.startsWith('ART-') ? cleanCode : prev);
+        setFormSku((prev) => (!prev || prev.startsWith('ART-') ? cleanCode : prev));
+        showProductScanNotice(`Code-barres "${cleanCode}" capturé dans le formulaire.`, 'success');
       } else {
-        const match = products.find(p => !p.archived && isProductBarcodeMatch(p, cleanCode, scanInfo));
+        const match = products.find((p) => !p.archived && isProductBarcodeMatch(p, cleanCode, scanInfo));
         if (match) {
-          setSearchQuery(match.sku || match.barcode || match.name);
+          setSearchQuery(match.barcode || match.sku || match.name);
+          showProductScanNotice(`Produit trouvé : ${match.name}`, 'success');
         } else {
           setSearchQuery(cleanCode);
+          showProductScanNotice(`Aucun produit pour le code "${cleanCode}". Vous pouvez le créer.`, 'warning');
         }
       }
     });
@@ -124,7 +182,7 @@ export const ProductsView: React.FC = () => {
     return () => {
       unsubscribe();
     };
-  }, [showModal, quickScanProduct, updateProduct, products]);
+  }, [showModal, showBatchBarcodeModal, showScanner, quickScanProduct, updateProduct, products]);
 
   // Quick Restock Modal
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
@@ -155,14 +213,15 @@ export const ProductsView: React.FC = () => {
     return Array.from(set);
   }, [products]);
 
-  // Open modal for new
-  const handleOpenAdd = () => {
+  // Open modal for new (optionally pre-filling a scanned barcode)
+  const handleOpenAdd = (prefillBarcode?: string) => {
+    const cleanBarcode = prefillBarcode ? stripAimAndControlChars(prefillBarcode).trim() : '';
     isSubmittingProductRef.current = false;
     setIsSubmittingProduct(false);
     setEditingProduct(null);
     setFormName('');
-    setFormSku(`ART-${Math.floor(1000 + Math.random() * 9000)}`);
-    setFormBarcode('');
+    setFormSku(cleanBarcode || `ART-${Math.floor(1000 + Math.random() * 9000)}`);
+    setFormBarcode(cleanBarcode);
     setFormCategory('Épicerie');
     setFormUnitSelect('Pièce');
     setFormCustomUnit('');
@@ -368,7 +427,7 @@ export const ProductsView: React.FC = () => {
 
               <button
                 id="btn-add-product"
-                onClick={handleOpenAdd}
+                onClick={() => handleOpenAdd()}
                 className="flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm shadow-xs transition cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
@@ -512,9 +571,28 @@ export const ProductsView: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
-                    <Package className="h-8 w-8 mx-auto mb-2 opacity-50 text-slate-400" />
+                  <td colSpan={7} className="py-12 text-center text-slate-400 space-y-3">
+                    <Package className="h-8 w-8 mx-auto opacity-50 text-slate-400" />
                     <p className="font-semibold text-slate-600">Aucun produit ne correspond aux filtres.</p>
+                    {isStockManager && searchQuery.trim() && (
+                      <div className="pt-1 flex items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenAdd(searchQuery.trim())}
+                          className="inline-flex items-center space-x-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Créer un produit avec « {searchQuery.trim()} »</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-semibold transition cursor-pointer"
+                        >
+                          Effacer
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -740,7 +818,7 @@ export const ProductsView: React.FC = () => {
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
                     <span>Code-barres</span>
-                    <span className="text-[10px] text-blue-600 font-normal">Douchette USB auto</span>
+                    <span className="text-[10px] text-blue-600 font-normal">Caméra ou USB</span>
                   </label>
                   <div className="flex">
                     <input
@@ -756,8 +834,8 @@ export const ProductsView: React.FC = () => {
                         setScannerTarget('form');
                         setShowScanner(true);
                       }}
-                      className="bg-slate-200 hover:bg-slate-300 px-2.5 border border-l-0 border-slate-300 rounded-r-xl transition flex items-center justify-center text-slate-700 cursor-pointer"
-                      title="Scanner avec la caméra"
+                      className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-2.5 border border-l-0 border-slate-300 rounded-r-xl transition flex items-center justify-center cursor-pointer"
+                      title="Scanner le code-barres avec la caméra"
                     >
                       <ScanBarcode className="h-4 w-4" />
                     </button>
@@ -1106,9 +1184,21 @@ export const ProductsView: React.FC = () => {
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block animate-ping mr-2"></span>
               <p className="font-extrabold text-sm text-emerald-400">ÉCOUTE DOUCHETTE USB ACTIVE</p>
               <p className="text-xs text-slate-300">
-                Pointez simplement votre douchette USB sur le code-barres de l'article et appuyez sur la gâchette.
+                Pointez votre douchette USB sur le code-barres de l'article, ou utilisez la caméra ci-dessous.
               </p>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setScannerTarget('quick_assign');
+                setShowScanner(true);
+              }}
+              className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center justify-center space-x-2 cursor-pointer"
+            >
+              <ScanBarcode className="h-4 w-4" />
+              <span>Scanner avec la caméra</span>
+            </button>
 
             <div className="flex items-center justify-between pt-2">
               <button
@@ -1117,6 +1207,7 @@ export const ProductsView: React.FC = () => {
                   const autoCode = `618${Math.floor(100000000 + Math.random() * 900000000)}`;
                   updateProduct(quickScanProduct.id, { barcode: autoCode });
                   usbBarcodeScanner.playBeep();
+                  showProductScanNotice(`Code "${autoCode}" généré pour ${quickScanProduct.name}.`, 'success');
                   setQuickScanProduct(null);
                 }}
                 className="text-xs font-bold text-slate-500 hover:text-blue-600 underline cursor-pointer"
@@ -1138,17 +1229,72 @@ export const ProductsView: React.FC = () => {
       {/* BARCODE SCANNER MODAL */}
       {showScanner && (
         <BarcodeScanner
+          title={
+            scannerTarget === 'form'
+              ? 'Scanner le code-barres du produit'
+              : scannerTarget === 'quick_assign'
+                ? `Attribuer à ${quickScanProduct?.name || 'l’article'}`
+                : 'Rechercher par code-barres'
+          }
+          subtitle={
+            scannerTarget === 'form'
+              ? 'Le code sera automatiquement ajouté dans le formulaire.'
+              : scannerTarget === 'quick_assign'
+                ? 'Le code scanné sera lié immédiatement à ce produit.'
+                : 'Scannez un article pour le retrouver ou le créer.'
+          }
           onScan={(decodedText) => {
-            if (scannerTarget === 'search') {
-              setSearchQuery(decodedText);
-            } else if (scannerTarget === 'form') {
-              setFormBarcode(decodedText);
-              setFormSku(prev => !prev || prev.startsWith('ART-') ? decodedText : prev);
-            }
+            const cleanCode = stripAimAndControlChars(decodedText).trim();
             setShowScanner(false);
+            if (!cleanCode) return;
+
+            usbBarcodeScanner.playBeep();
+
+            if (scannerTarget === 'search') {
+              const match = products.find((p) => !p.archived && isProductBarcodeMatch(p, cleanCode));
+              if (match) {
+                setSearchQuery(match.barcode || match.sku || match.name);
+                showProductScanNotice(`Produit trouvé : ${match.name}`, 'success');
+              } else {
+                setSearchQuery(cleanCode);
+                showProductScanNotice(`Aucun produit pour le code "${cleanCode}". Cliquez sur « Créer un produit » pour l'ajouter.`, 'warning');
+              }
+            } else if (scannerTarget === 'form') {
+              setFormBarcode(cleanCode);
+              setFormSku((prev) => (!prev || prev.startsWith('ART-') ? cleanCode : prev));
+              showProductScanNotice(`Code-barres "${cleanCode}" ajouté au formulaire.`, 'success');
+            } else if (scannerTarget === 'quick_assign' && quickScanProduct) {
+              updateProduct(quickScanProduct.id, { barcode: cleanCode });
+              showProductScanNotice(`Code "${cleanCode}" attribué à ${quickScanProduct.name}.`, 'success');
+              setQuickScanProduct(null);
+            }
           }}
           onClose={() => setShowScanner(false)}
         />
+      )}
+
+      {/* Floating Scan Feedback Notice */}
+      {scanNotice && (
+        <div className="fixed top-18 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-6 z-60 max-w-sm w-[calc(100%-2rem)] animate-in slide-in-from-top-2 fade-in duration-150">
+          <div className={`px-4 py-3 rounded-2xl shadow-xl border text-xs font-bold flex items-center space-x-2.5 ${
+            scanNotice.type === 'success'
+              ? 'bg-emerald-900 text-white border-emerald-500/50'
+              : scanNotice.type === 'warning'
+                ? 'bg-amber-900 text-white border-amber-500/50'
+                : 'bg-blue-900 text-white border-blue-500/50'
+          }`}>
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span className="flex-1 leading-snug">{scanNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setScanNotice(null)}
+              className="opacity-70 hover:opacity-100 p-0.5 cursor-pointer"
+              aria-label="Fermer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
       )}
 
       {/* 1-CLICK BATCH BARCODE LINKING MODAL */}

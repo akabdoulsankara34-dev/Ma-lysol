@@ -26,7 +26,8 @@ import {
   Info,
   Sparkles,
   Sliders,
-  BookOpen
+  BookOpen,
+  Bot
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -43,6 +44,14 @@ export const Sidebar: React.FC = () => {
       icon: ShoppingCart,
       badge: cart.length > 0 ? `${cart.reduce((a, b) => a + b.quantity, 0)}` : null,
       badgeColor: 'bg-blue-600 text-white',
+      allowed: true,
+    },
+    {
+      id: 'assistant' as const,
+      label: 'Assistant IA',
+      icon: Bot,
+      badge: 'Chat',
+      badgeColor: 'bg-indigo-600 text-white font-bold text-[10px]',
       allowed: true,
     },
     {

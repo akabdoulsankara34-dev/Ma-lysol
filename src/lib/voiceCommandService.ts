@@ -1,11 +1,14 @@
 // Ultra-Polished Voice Command Recognition & NLP Engine for Retail POS (French language focused)
-import { Product } from '../types';
+import { PaymentMethod, Product } from '../types';
 
 export type VoiceIntentType = 
   | 'add_product' 
   | 'remove_product' 
   | 'clear_cart' 
-  | 'checkout' 
+  | 'checkout'
+  | 'validate_and_print'
+  | 'validate_no_print'
+  | 'print_receipt'
   | 'unknown';
 
 export interface VoiceCommandResult {
@@ -17,6 +20,8 @@ export interface VoiceCommandResult {
   confidenceScore: number;
   message: string;
   success: boolean;
+  paymentMethod?: PaymentMethod;
+  receivedAmount?: number;
 }
 
 // French single digits and numbers dictionary
@@ -201,7 +206,52 @@ function tokenSimilarity(a: string, b: string): number {
 }
 
 /**
- * Detect voice intent: clear_cart, checkout, remove_product, add_product.
+ * Extracts payment method and received tender amount from spoken French command
+ * (e.g. "payer en espèces avec 5000", "orange money", "wave", "à crédit")
+ */
+export function extractPaymentOptions(rawText: string): {
+  paymentMethod?: PaymentMethod;
+  receivedAmount?: number;
+} {
+  const norm = convertSpokenNumbersToDigits(normalizeFrenchText(rawText));
+  let paymentMethod: PaymentMethod | undefined;
+
+  if (/\b(orange money|orange|om)\b/.test(norm)) {
+    paymentMethod = 'orange_money';
+  } else if (/\b(moov money|moov|flooz)\b/.test(norm)) {
+    paymentMethod = 'moov_money';
+  } else if (/\b(wave|coris)\b/.test(norm)) {
+    paymentMethod = 'wave_coris';
+  } else if (/\b(credit|a credit|dette)\b/.test(norm)) {
+    paymentMethod = 'credit';
+  } else if (/\b(avoir|bon d'achat|bon)\b/.test(norm)) {
+    paymentMethod = 'avoir';
+  } else if (/\b(especes|espece|cash|liquide|comptant)\b/.test(norm)) {
+    paymentMethod = 'cash';
+  }
+
+  let receivedAmount: number | undefined;
+  const amountPatterns = [
+    /\b(?:avec|recu|donne|donne moi|billet de|remis|montant)\s+(\d{3,7})\b/,
+    /\b(\d{3,7})\s*(?:francs|fcfa|f cfa|cfa|f)\b/,
+  ];
+
+  for (const pattern of amountPatterns) {
+    const match = norm.match(pattern);
+    if (match && match[1]) {
+      const parsed = parseInt(match[1], 10);
+      if (!isNaN(parsed) && parsed > 0) {
+        receivedAmount = parsed;
+        break;
+      }
+    }
+  }
+
+  return { paymentMethod, receivedAmount };
+}
+
+/**
+ * Detect voice intent: clear_cart, validate_and_print, validate_no_print, print_receipt, checkout, remove_product, add_product.
  */
 export function detectVoiceIntent(rawText: string): VoiceIntentType {
   const norm = normalizeFrenchText(rawText);
@@ -226,20 +276,47 @@ export function detectVoiceIntent(rawText: string): VoiceIntentType {
     return 'clear_cart';
   }
 
-  // Checkout triggers
+  // Validate WITHOUT printing triggers (check before general validate/print)
+  if (
+    /\b(valider|valide|encaisser|encaisse|confirmer|confirme|cloturer|payer|paie)\b.*\bsans\s+(imprimer|impression|ticket|recu)\b/.test(norm) ||
+    /\bsans\s+(imprimer|impression|ticket|recu)\b/.test(norm)
+  ) {
+    return 'validate_no_print';
+  }
+
+  // Validate AND print triggers
+  if (
+    /\b(valider|valide|encaisser|encaisse|confirmer|confirme|payer|paie|cloturer)\b.*\b(imprimer|imprime|impression|ticket|recu)\b/.test(norm) ||
+    /\b(valider|valide|confirmer|confirme)\b.*\b(vente|commande|panier|achat)\b/.test(norm) ||
+    norm === 'valider' ||
+    norm === 'valide' ||
+    norm === 'confirmer'
+  ) {
+    return 'validate_and_print';
+  }
+
+  // Print receipt directly
+  if (
+    norm === 'imprimer' ||
+    norm === 'imprime' ||
+    /\b(imprimer|imprime|reimprimer|reimprime|sortir)\s+(le\s+)?(recu|ticket|facture)\b/.test(norm) ||
+    norm === 'ticket' ||
+    norm === 'recu'
+  ) {
+    return 'print_receipt';
+  }
+
+  // Checkout / payment modal triggers
   if (
     norm.includes('encaisser') ||
     norm.includes('encaisse') ||
-    norm.includes('valider la commande') ||
-    norm.includes('valider le panier') ||
     norm.includes('passer au paiement') ||
     norm.includes('passer a la caisse') ||
     norm.includes('payer') ||
     norm.includes('reglement') ||
     norm.includes('facturer') ||
     norm.includes('cloturer la vente') ||
-    norm === 'caisse' ||
-    norm === 'encaisser'
+    norm === 'caisse'
   ) {
     return 'checkout';
   }
@@ -559,7 +636,7 @@ export function isSpeechRecognitionSupported(): boolean {
 }
 
 /**
- * Main parser translating raw speech into actionable POS command.
+ * Main parser translating a single spoken clause into an actionable POS command.
  */
 export function parseVoiceCommand(transcript: string, products: Product[]): VoiceCommandResult {
   const trimmed = (transcript || '').trim();
@@ -577,6 +654,7 @@ export function parseVoiceCommand(transcript: string, products: Product[]): Voic
   }
 
   const intent = detectVoiceIntent(trimmed);
+  const paymentOpts = extractPaymentOptions(trimmed);
 
   if (intent === 'clear_cart') {
     return {
@@ -591,6 +669,49 @@ export function parseVoiceCommand(transcript: string, products: Product[]): Voic
     };
   }
 
+  if (intent === 'validate_and_print') {
+    return {
+      rawTranscript: trimmed,
+      cleanedQuery: '',
+      intent,
+      quantity: 1,
+      matchedProduct: null,
+      confidenceScore: 99,
+      message: 'Validation de la vente et impression du ticket',
+      success: true,
+      paymentMethod: paymentOpts.paymentMethod || 'cash',
+      receivedAmount: paymentOpts.receivedAmount,
+    };
+  }
+
+  if (intent === 'validate_no_print') {
+    return {
+      rawTranscript: trimmed,
+      cleanedQuery: '',
+      intent,
+      quantity: 1,
+      matchedProduct: null,
+      confidenceScore: 99,
+      message: 'Validation de la vente sans impression',
+      success: true,
+      paymentMethod: paymentOpts.paymentMethod || 'cash',
+      receivedAmount: paymentOpts.receivedAmount,
+    };
+  }
+
+  if (intent === 'print_receipt') {
+    return {
+      rawTranscript: trimmed,
+      cleanedQuery: '',
+      intent,
+      quantity: 1,
+      matchedProduct: null,
+      confidenceScore: 99,
+      message: 'Impression du ticket en cours',
+      success: true,
+    };
+  }
+
   if (intent === 'checkout') {
     return {
       rawTranscript: trimmed,
@@ -600,7 +721,9 @@ export function parseVoiceCommand(transcript: string, products: Product[]): Voic
       matchedProduct: null,
       confidenceScore: 99,
       message: 'Passage en caisse pour règlement',
-      success: true
+      success: true,
+      paymentMethod: paymentOpts.paymentMethod,
+      receivedAmount: paymentOpts.receivedAmount,
     };
   }
 
@@ -651,5 +774,150 @@ export function parseVoiceCommand(transcript: string, products: Product[]): Voic
     confidenceScore: score,
     message: `${quantity} × ${product.name} ${actionVerb}${pluralSuffix}`,
     success: true
+  };
+}
+
+/**
+ * Splits compound French voice commands into sequential steps.
+ * Example: "2 savons curcuma et 1 parfum sahel puis valider et imprimer"
+ */
+export function parseCompoundVoiceCommands(transcript: string, products: Product[]): VoiceCommandResult[] {
+  const trimmed = (transcript || '').trim();
+  if (!trimmed) return [parseVoiceCommand(trimmed, products)];
+
+  // Keep atomic validate-and-print phrase intact while splitting multi-step commands
+  const protectedValPrint = trimmed
+    .replace(/\b(valider|valide|encaisser|encaisse|confirmer|confirme|payer|paie)\s+et\s+(imprimer|imprime)\b/gi, '$1__ET_IMPRIMER__')
+    .replace(/\bvingt\s+et\s+un\b/gi, '21')
+    .replace(/\btrente\s+et\s+un\b/gi, '31')
+    .replace(/\bquarante\s+et\s+un\b/gi, '41')
+    .replace(/\bcinquante\s+et\s+un\b/gi, '51');
+
+  const rawClauses = protectedValPrint
+    .split(/\s*(?:,|;|\bpuis\b|\bensuite\b|\bapres\b|\bet\s+(?=(?:\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|ajoute|ajouter|mets|mettre|prends|prendre|supprime|supprimer|enleve|enlever|retire|retirer|encaisse|encaisser|valide|valider|imprime|imprimer|paye|payer|vide|vider)\b))/i)
+    .map((c) => c.replace(/__ET_IMPRIMER__/g, ' et imprimer').trim())
+    .filter(Boolean);
+
+  if (rawClauses.length <= 1) {
+    return [parseVoiceCommand(trimmed, products)];
+  }
+
+  const results = rawClauses.map((clause) => parseVoiceCommand(clause, products));
+
+  // Propagate payment info across adjacent checkout / validate clauses if split separately
+  const globalPayment = extractPaymentOptions(trimmed);
+  return results.map((res) => {
+    if (res.intent === 'checkout' || res.intent === 'validate_and_print' || res.intent === 'validate_no_print') {
+      return {
+        ...res,
+        paymentMethod: res.paymentMethod || globalPayment.paymentMethod,
+        receivedAmount: res.receivedAmount ?? globalPayment.receivedAmount,
+      };
+    }
+    return res;
+  });
+}
+
+export interface GeminiVoiceParseResponse {
+  results: VoiceCommandResult[];
+  spokenConfirmation: string;
+  modelUsed: string;
+}
+
+/**
+ * Server-side Gemini 3.1 Flash Lite semantic parser fallback for complex French POS commands.
+ */
+export async function parseVoiceWithGemini(
+  transcript: string,
+  products: Product[],
+  hasCartItems: boolean
+): Promise<GeminiVoiceParseResponse> {
+  const activeCatalog = products
+    .filter((p) => !p.archived)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      sku: p.sku,
+      salePrice: p.salePrice,
+      unit: p.unit,
+      currentStock: p.currentStock,
+    }));
+
+  const response = await fetch('/api/gemini/voice-pos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      transcript,
+      catalog: activeCatalog,
+      hasCartItems,
+    }),
+  });
+
+  const payload = await response.json();
+  if (!response.ok) {
+    throw new Error(payload?.error || "Impossible d'analyser la commande vocale avec Gemini.");
+  }
+
+  const actions = Array.isArray(payload.actions) ? payload.actions : [];
+  const results: VoiceCommandResult[] = actions.map((action: any) => {
+    const type = String(action.type || 'unknown') as VoiceIntentType;
+    const matched = action.productId
+      ? products.find((p) => p.id === action.productId) || null
+      : null;
+    const qty = typeof action.quantity === 'number' && action.quantity > 0 ? Math.round(action.quantity) : 1;
+    const paymentMethod = action.paymentMethod as PaymentMethod | undefined;
+    const receivedAmount =
+      typeof action.receivedAmount === 'number' && action.receivedAmount > 0
+        ? action.receivedAmount
+        : undefined;
+
+    if ((type === 'add_product' || type === 'remove_product') && !matched) {
+      return {
+        rawTranscript: transcript,
+        cleanedQuery: transcript,
+        intent: 'unknown',
+        quantity: qty,
+        matchedProduct: null,
+        confidenceScore: 0,
+        message: "Article mentionné non retrouvé dans votre catalogue actif.",
+        success: false,
+      };
+    }
+
+    let message = payload.spokenConfirmation || 'Commande reconnue';
+    if (type === 'add_product' && matched) {
+      message = `${qty} × ${matched.name} ajouté${qty > 1 ? 's' : ''}`;
+    } else if (type === 'remove_product' && matched) {
+      message = `${matched.name} retiré`;
+    } else if (type === 'clear_cart') {
+      message = 'Panier vidé avec succès';
+    } else if (type === 'validate_and_print') {
+      message = 'Validation de la vente et impression du ticket';
+    } else if (type === 'validate_no_print') {
+      message = 'Validation de la vente sans impression';
+    } else if (type === 'print_receipt') {
+      message = 'Impression du ticket en cours';
+    } else if (type === 'checkout') {
+      message = 'Passage en caisse pour règlement';
+    }
+
+    return {
+      rawTranscript: transcript,
+      cleanedQuery: matched?.name || transcript,
+      intent: type,
+      quantity: qty,
+      matchedProduct: matched,
+      confidenceScore: 95,
+      message,
+      success: type !== 'unknown',
+      paymentMethod,
+      receivedAmount,
+    };
+  });
+
+  return {
+    results,
+    spokenConfirmation: payload.spokenConfirmation || 'Commande analysée.',
+    modelUsed: payload.modelUsed || 'gemini-3.1-flash-lite',
   };
 }

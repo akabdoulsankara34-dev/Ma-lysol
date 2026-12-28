@@ -2,6 +2,7 @@ export type UserRole = 'owner' | 'manager' | 'cashier' | 'stock_manager' | 'admi
 
 export type NavigationTab = 
   | 'pos' 
+  | 'assistant'
   | 'products' 
   | 'stock' 
   | 'customers' 
@@ -64,6 +65,7 @@ export interface Business {
   ifu?: string;
   rccm?: string;
   currency: string; // e.g. "FCFA"
+  logoUrl?: string;
   receiptFooter?: string;
   address?: string;
   status: 'active' | 'suspended';
@@ -185,6 +187,58 @@ export interface StockMovement {
   userId: string;
   userName: string;
   createdAt: string;
+}
+
+export type InventorySessionStatus = 'in_progress' | 'validated' | 'cancelled';
+
+export type InventoryScope = 'all' | 'category' | 'popular' | 'low';
+
+export interface InventoryItemCount {
+  productId: string;
+  productName: string;
+  sku: string;
+  barcode?: string;
+  category: string;
+  unit: string;
+  purchasePrice: number;
+  virtualStock: number; // Stock théorique capturé à l'ouverture
+  realStock: number | null; // null = non encore compté
+  discrepancy: number | null; // realStock - virtualStock
+  discrepancyValue: number | null; // discrepancy * purchasePrice
+  reason?: string;
+  countedAt?: string;
+  countedBy?: string;
+}
+
+export interface InventorySession {
+  id: string;
+  businessId: string;
+  reference: string;
+  title: string;
+  scope: InventoryScope;
+  categoryFilter?: string;
+  status: InventorySessionStatus;
+  items: InventoryItemCount[];
+  totalItems: number;
+  countedItems: number;
+  discrepancyItems: number;
+  totalVirtualUnits: number;
+  totalRealUnits: number;
+  totalShortageUnits: number;
+  totalSurplusUnits: number;
+  totalShortageValue: number;
+  totalSurplusValue: number;
+  netDiscrepancyValue: number;
+  adjustStockApplied?: boolean;
+  shortageExpenseRecorded?: boolean;
+  notes?: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+  validatedBy?: string;
+  validatedByName?: string;
+  validatedAt?: string;
 }
 
 export interface Customer {

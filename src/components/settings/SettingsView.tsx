@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { UserRole } from '../../types';
 import { 
@@ -38,7 +38,10 @@ import {
   Play,
   Search,
   CheckCircle,
-  HelpCircle
+  HelpCircle,
+  Image as ImageIcon,
+  Upload,
+  Trash2
 } from 'lucide-react';
 import { blePrinter } from '../../lib/blePrinter';
 import { cashDrawerService } from '../../lib/cashDrawerService';
@@ -47,6 +50,7 @@ import { TeamAccessManager } from './TeamAccessManager';
 import { UsbScannerModal } from '../pos/UsbScannerModal';
 import { CashDrawerModal } from '../pos/CashDrawerModal';
 import { BarcodeScanner } from '../BarcodeScanner';
+import { QzTraySettingsCard } from './QzTraySettingsCard';
 
 export const SettingsView: React.FC = () => {
   const { 
@@ -70,9 +74,17 @@ export const SettingsView: React.FC = () => {
   const [bizCity, setBizCity] = useState(business.city);
   const [bizSector, setBizSector] = useState(business.sector);
   const [bizIfu, setBizIfu] = useState(business.ifu || '');
+  const [bizLogoUrl, setBizLogoUrl] = useState(business.logoUrl || '');
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [isProcessingLogo, setIsProcessingLogo] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
   const [bizReceiptFooter, setBizReceiptFooter] = useState(business.receiptFooter || '');
   const [bizSaved, setBizSaved] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+
+  useEffect(() => {
+    setBizLogoUrl(business.logoUrl || '');
+  }, [business.id, business.logoUrl]);
   
   // Cash Drawer & Hardware Modals State
   const [drawerSettings, setDrawerSettings] = useState(cashDrawerService.getSettings());
@@ -149,6 +161,92 @@ export const SettingsView: React.FC = () => {
     return () => unsubscribe();
   }, [activeSettingsTab, products]);
 
+  const compressLogoFile = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Impossible de lire ce fichier image.'));
+      reader.onload = () => {
+        const img = new window.Image();
+        img.onerror = () => reject(new Error('Format d’image invalide ou corrompu.'));
+        img.onload = () => {
+          const maxWidth = 280;
+          const maxHeight = 140;
+          const scale = Math.min(1, maxWidth / img.width, maxHeight / img.height);
+          const width = Math.max(1, Math.round(img.width * scale));
+          const height = Math.max(1, Math.round(img.height * scale));
+
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Impossible de traiter l’image sur cet appareil.'));
+            return;
+          }
+
+          ctx.drawImage(img, 0, 0, width, height);
+
+          const isTransparentFormat = file.type === 'image/png' || file.type === 'image/webp';
+          let dataUrl = isTransparentFormat
+            ? canvas.toDataURL('image/png')
+            : canvas.toDataURL('image/jpeg', 0.85);
+
+          // Keep payload compact for Firestore and localStorage
+          if (dataUrl.length > 140000) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+            dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+          }
+          if (dataUrl.length > 200000) {
+            reject(new Error('Le logo reste trop volumineux. Essayez une image plus simple.'));
+            return;
+          }
+          resolve(dataUrl);
+        };
+        img.src = String(reader.result);
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setLogoError(null);
+    if (!file.type.startsWith('image/')) {
+      setLogoError('Veuillez choisir une image (PNG, JPG ou WebP).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setLogoError('L’image dépasse 5 Mo. Choisissez un fichier plus léger.');
+      return;
+    }
+
+    setIsProcessingLogo(true);
+    try {
+      const dataUrl = await compressLogoFile(file);
+      setBizLogoUrl(dataUrl);
+      await updateBusinessProfile({ logoUrl: dataUrl });
+      setBizSaved(true);
+      setTimeout(() => setBizSaved(false), 3000);
+    } catch (err: any) {
+      setLogoError(err?.message || 'Erreur lors de l’ajout du logo.');
+    } finally {
+      setIsProcessingLogo(false);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    setLogoError(null);
+    setBizLogoUrl('');
+    await updateBusinessProfile({ logoUrl: '' });
+    setBizSaved(true);
+    setTimeout(() => setBizSaved(false), 3000);
+  };
+
   const handleSaveBusiness = async (e: React.FormEvent) => {
     e.preventDefault();
     await updateBusinessProfile({
@@ -157,6 +255,7 @@ export const SettingsView: React.FC = () => {
       city: bizCity.trim(),
       sector: bizSector.trim(),
       ifu: bizIfu.trim() || undefined,
+      logoUrl: bizLogoUrl || '',
       receiptFooter: bizReceiptFooter.trim() || undefined,
     });
     setBizSaved(true);
@@ -410,6 +509,74 @@ export const SettingsView: React.FC = () => {
               </div>
             </div>
 
+            {/* Logo du commerce pour les reçus */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                <div className="w-36 h-20 rounded-xl border border-dashed border-slate-300 bg-white flex items-center justify-center overflow-hidden shrink-0">
+                  {bizLogoUrl ? (
+                    <img
+                      src={bizLogoUrl}
+                      alt={`Logo ${bizName || business.name}`}
+                      className="max-h-16 max-w-[132px] w-auto h-auto object-contain"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center text-slate-400">
+                      <ImageIcon className="h-6 w-6 mb-0.5" />
+                      <span className="text-[10px] font-semibold">Aucun logo</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex-1 space-y-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                      Logo sur les Reçus de Caisse
+                    </label>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Affiché automatiquement en haut des tickets et bons d'avoir (optimisé pour l'impression thermique noir et blanc).
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      onChange={handleLogoFileChange}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={isProcessingLogo}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-bold transition cursor-pointer"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>{isProcessingLogo ? 'Traitement...' : bizLogoUrl ? 'Changer le logo' : 'Ajouter un logo'}</span>
+                    </button>
+
+                    {bizLogoUrl && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveLogo}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-red-50 text-red-600 border border-red-200 text-xs font-bold transition cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Supprimer</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {logoError && (
+                    <p className="text-xs font-semibold text-red-600 flex items-center gap-1">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                      <span>{logoError}</span>
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                 Pied de Page du Reçu de Caisse
@@ -614,8 +781,17 @@ export const SettingsView: React.FC = () => {
                         operatorName: 'Propriétaire',
                         force: true
                       });
-                      setDrawerTestMsg(res.hardwareKicked ? 'Signal matériel envoyé au tiroir !' : 'Tiroir déclenché (simulation sonore active) !');
-                      setTimeout(() => setDrawerTestMsg(null), 4000);
+                      if (res.hardwareKicked) {
+                        setDrawerTestMsg('Signal matériel envoyé au tiroir !');
+                      } else {
+                        const errDetail = res.hardwareErrors.usb || res.hardwareErrors.serial || res.hardwareErrors.bluetooth;
+                        setDrawerTestMsg(
+                          errDetail
+                            ? `Échec matériel : ${errDetail}`
+                            : 'Aucune imprimante USB/Série/BLE connectée (son uniquement).'
+                        );
+                      }
+                      setTimeout(() => setDrawerTestMsg(null), res.hardwareKicked ? 4000 : 6500);
                     } catch (e: any) {
                       setDrawerTestMsg(`Erreur : ${e.message}`);
                     } finally {
@@ -766,7 +942,10 @@ export const SettingsView: React.FC = () => {
             </div>
           </div>
 
-          {/* CARD 4: POS-80 BLE Printer Card */}
+          {/* CARD 4: QZ Tray Silent Desktop Printing */}
+          <QzTraySettingsCard business={business} />
+
+          {/* CARD 5: POS-80 BLE Printer Card */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
             <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
               <div className="flex items-center space-x-2">

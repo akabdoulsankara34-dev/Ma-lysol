@@ -32,7 +32,8 @@ import {
   MessageSquarePlus,
   Info,
   Sliders,
-  BookOpen
+  BookOpen,
+  Bot
 } from 'lucide-react';
 import { NavigationTab } from '../types';
 
@@ -86,6 +87,14 @@ export const MobileDrawer: React.FC = () => {
           icon: ShoppingCart,
           badge: cart.length > 0 ? `${cart.reduce((a, b) => a + b.quantity, 0)}` : null,
           badgeColor: 'bg-blue-600 text-white',
+          allowed: true,
+        },
+        {
+          id: 'assistant',
+          label: 'Assistant IA',
+          icon: Bot,
+          badge: 'Chat',
+          badgeColor: 'bg-indigo-600 text-white font-bold',
           allowed: true,
         },
         {

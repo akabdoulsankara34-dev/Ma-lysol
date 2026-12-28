@@ -23,7 +23,8 @@ import {
   Moon,
   Headphones,
   BookOpen,
-  MessageSquarePlus
+  MessageSquarePlus,
+  Bot
 } from 'lucide-react';
 import { useDigiSolia } from '../digisolia';
 import { PWAInstallButton } from './common/PWAInstallButton';
@@ -297,6 +298,18 @@ export const Navbar: React.FC = () => {
               aria-label="Changer de thème"
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+
+            {/* Assistant IA multi-tours */}
+            <button
+              id="btn-navbar-assistant"
+              type="button"
+              onClick={() => setActiveTab('assistant')}
+              title="Assistant IA BizPilot"
+              aria-label="Assistant IA BizPilot"
+              className="p-2 rounded-lg text-slate-500 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            >
+              <Bot className="h-4 w-4" />
             </button>
 
             {/* Guide d'utilisation rapide */}

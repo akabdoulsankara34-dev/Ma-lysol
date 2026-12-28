@@ -1,0 +1,572 @@
+import qz from 'qz-tray';
+import { Avoir, Business, Sale } from '../types';
+import { EscPosEncoder } from './blePrinter';
+import { cashDrawerService } from './cashDrawerService';
+import { generateAvoirHtml, generateReceiptHtml } from './receiptPrinter';
+
+export type QzPrintMode = 'pixel_html' | 'raw_escpos';
+
+export interface QzTraySettings {
+  enabled: boolean;
+  printerName: string;
+  paperWidth: '80mm' | '58mm';
+  printMode: QzPrintMode;
+  kickDrawerOnPrint: boolean;
+  fallbackToBrowser: boolean;
+  copies: number;
+}
+
+export interface QzPrintResult {
+  success: boolean;
+  printerName?: string;
+  drawerKicked?: boolean;
+  drawerError?: string;
+  error?: string;
+}
+
+const QZ_SETTINGS_KEY = 'bizpilot_qz_tray_settings';
+
+const DEFAULT_QZ_SETTINGS: QzTraySettings = {
+  enabled: false,
+  printerName: '',
+  paperWidth: '80mm',
+  printMode: 'pixel_html',
+  kickDrawerOnPrint: true,
+  fallbackToBrowser: true,
+  copies: 1,
+};
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function getPaymentLabel(method: string): string {
+  switch (method) {
+    case 'cash':
+      return 'Especes (Cash)';
+    case 'orange_money':
+      return 'Orange Money (OM)';
+    case 'moov_money':
+      return 'Moov Money';
+    case 'wave_coris':
+      return 'Wave / Coris Money';
+    case 'credit':
+      return 'Vente a Credit';
+    case 'split':
+      return 'Paiement Mixte';
+    default:
+      return method;
+  }
+}
+
+function stripInteractiveMarkupForSilentHtml(html: string): string {
+  return html
+    .replace(/<div class="screen-actions"[\s\S]*?<\/div>/gi, '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '');
+}
+
+function buildEscPosReceiptBytes(
+  sale: Sale,
+  business: Business,
+  paperWidth: '80mm' | '58mm',
+  embedDrawerKick: boolean
+): Uint8Array {
+  const lineWidth = paperWidth === '58mm' ? 32 : 42;
+  const drawerSettings = cashDrawerService.getSettings();
+  const encoder = new EscPosEncoder();
+
+  encoder.initialize();
+  if (embedDrawerKick) {
+    encoder.openDrawer(
+      drawerSettings.pinNumber,
+      cashDrawerService.getPulseTicks(),
+      drawerSettings.pulseMode
+    );
+  }
+
+  encoder
+    .doubleStrike(true)
+    .align('center')
+    .bold(true)
+    .textSize(paperWidth === '58mm' ? 1 : 2, paperWidth === '58mm' ? 1 : 2)
+    .textLine(business.name.toUpperCase())
+    .textSize(1, 1)
+    .bold(true);
+
+  if (business.city) encoder.textLine(business.city);
+  if (business.phone) encoder.textLine(`Tel : ${business.phone}`);
+  if (business.ifu) encoder.textLine(`IFU : ${business.ifu}`);
+
+  if (sale.status === 'cancelled') {
+    encoder
+      .divider('=', lineWidth)
+      .align('center')
+      .bold(true)
+      .textLine('*** TICKET ANNULE ***')
+      .textLine(`Motif : ${(sale.cancellationReason || '').slice(0, lineWidth - 8)}`)
+      .divider('=', lineWidth);
+  }
+
+  const dateStr = new Date(sale.createdAt).toLocaleDateString('fr-FR');
+  const timeStr = new Date(sale.createdAt).toLocaleTimeString('fr-FR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  encoder
+    .divider('-', lineWidth)
+    .align('left')
+    .bold(true)
+    .textLine(`Ticket N : ${sale.receiptNumber}`)
+    .textLine(`Date : ${dateStr} ${timeStr}`)
+    .textLine(`Caissier : ${sale.sellerName}`);
+
+  if (sale.customerName && sale.customerName !== 'Client Comptoir') {
+    encoder.textLine(`Client : ${sale.customerName}`);
+  }
+
+  encoder
+    .divider('=', lineWidth)
+    .bold(true)
+    .row('ARTICLE', `TOTAL (${business.currency})`, lineWidth)
+    .divider('-', lineWidth);
+
+  for (const item of sale.items) {
+    const left = `${item.quantity}x ${item.productName}`.slice(0, lineWidth - 14);
+    const right = `${item.subtotal.toLocaleString('fr-FR')} ${business.currency}`;
+    encoder.bold(true).row(left, right, lineWidth);
+  }
+
+  encoder.divider('-', lineWidth);
+
+  if (sale.discount > 0) {
+    encoder
+      .bold(true)
+      .row('Sous-total :', `${sale.subtotal.toLocaleString('fr-FR')} ${business.currency}`, lineWidth)
+      .row('Remise :', `-${sale.discount.toLocaleString('fr-FR')} ${business.currency}`, lineWidth)
+      .divider('-', lineWidth);
+  }
+
+  if (paperWidth === '58mm') {
+    encoder
+      .bold(true)
+      .row('TOTAL ACHATS :', `${sale.total.toLocaleString('fr-FR')} ${business.currency}`, lineWidth);
+  } else {
+    encoder
+      .bold(true)
+      .textSize(2, 2)
+      .row('TOTAL :', `${sale.total.toLocaleString('fr-FR')} ${business.currency}`, Math.floor(lineWidth / 2))
+      .textSize(1, 1);
+  }
+
+  encoder
+    .bold(true)
+    .row('Reglement :', getPaymentLabel(sale.paymentMethod), lineWidth);
+
+  if ((sale.amountTendered !== undefined && sale.amountTendered > 0) || sale.paymentMethod === 'cash') {
+    const tender =
+      sale.amountTendered !== undefined && sale.amountTendered > 0
+        ? sale.amountTendered
+        : sale.total;
+    const change = sale.changeReturned !== undefined ? sale.changeReturned : 0;
+    encoder
+      .divider('-', lineWidth)
+      .bold(true)
+      .row('Montant Remis :', `${tender.toLocaleString('fr-FR')} ${business.currency}`, lineWidth)
+      .row('Monnaie :', `${change.toLocaleString('fr-FR')} ${business.currency}`, lineWidth);
+  }
+
+  if (sale.avoirGeneratedNumero) {
+    encoder
+      .bold(true)
+      .row(
+        'Avoir emis :',
+        `#${sale.avoirGeneratedNumero} (${(sale.avoirGeneratedAmount || 0).toLocaleString('fr-FR')})`,
+        lineWidth
+      );
+  }
+
+  encoder
+    .divider('=', lineWidth)
+    .align('center')
+    .textLine(business.receiptFooter || 'Merci pour votre achat !')
+    .cut();
+
+  return encoder.encode();
+}
+
+function buildTestHtml(business: Business, printerName: string, paperWidth: '80mm' | '58mm'): string {
+  const is58mm = paperWidth === '58mm';
+  const safeLogo =
+    business.logoUrl &&
+    (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(business.logoUrl) ||
+      /^https?:\/\//i.test(business.logoUrl));
+  const safeName = String(business.name || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  const safePrinter = String(printerName || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+  return `<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    @page { size: ${paperWidth} auto; margin: 0; }
+    body {
+      width: ${paperWidth};
+      margin: 0 auto;
+      padding: 8px 10px 18px 10px;
+      font-family: Arial, sans-serif;
+      color: #000;
+      text-align: center;
+      font-size: ${is58mm ? '11px' : '12px'};
+    }
+    .logo { max-width: ${is58mm ? '36mm' : '48mm'}; max-height: 20mm; object-fit: contain; margin: 0 auto 4px auto; display: block; filter: grayscale(100%) contrast(1.15); }
+    .line { border-top: 1.5px dashed #000; margin: 8px 0; }
+  </style>
+</head>
+<body>
+  ${safeLogo ? `<img class="logo" src="${business.logoUrl}" alt="${safeName}" />` : ''}
+  <div style="font-size:${is58mm ? '15px' : '17px'};font-weight:900;">${safeName.toUpperCase()}</div>
+  <div class="line"></div>
+  <div style="font-weight:900;font-size:13px;">TEST IMPRESSION SILENCIEUSE</div>
+  <div style="margin-top:4px;">QZ Tray opérationnel (sans boîte d'impression)</div>
+  <div class="line"></div>
+  <div style="font-size:11px;text-align:left;">
+    <div><strong>Imprimante :</strong> ${safePrinter}</div>
+    <div><strong>Format :</strong> ${paperWidth}</div>
+    <div><strong>Date :</strong> ${new Date().toLocaleString('fr-FR')}</div>
+  </div>
+  <div class="line"></div>
+  <div style="font-weight:700;">Impression prête pour la caisse.</div>
+</body>
+</html>`;
+}
+
+class QzTrayService {
+  private settings: QzTraySettings;
+  private securityConfigured = false;
+  private listeners = new Set<(connected: boolean) => void>();
+
+  constructor() {
+    this.settings = this.loadSettings();
+    this.configureSecurity();
+    if (typeof window !== 'undefined' && qz?.websocket?.setClosedCallbacks) {
+      qz.websocket.setClosedCallbacks(() => {
+        this.notifyListeners(false);
+      });
+    }
+  }
+
+  private configureSecurity() {
+    if (this.securityConfigured || typeof window === 'undefined') return;
+    this.securityConfigured = true;
+    try {
+      // Unsigned mode: lets users approve once in QZ Tray with "Remember this decision".
+      // For production silent-approval across many PCs, configure a server-side signing endpoint.
+      qz.security.setCertificatePromise((resolve) => {
+        resolve();
+      });
+      qz.security.setSignaturePromise(() => (resolve) => {
+        resolve();
+      });
+    } catch (err) {
+      console.warn('QZ Tray security init notice:', err);
+    }
+  }
+
+  private notifyListeners(connected: boolean) {
+    this.listeners.forEach((cb) => {
+      try {
+        cb(connected);
+      } catch {}
+    });
+  }
+
+  subscribe(cb: (connected: boolean) => void): () => void {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
+
+  private loadSettings(): QzTraySettings {
+    if (typeof window === 'undefined') return { ...DEFAULT_QZ_SETTINGS };
+    try {
+      const raw = localStorage.getItem(QZ_SETTINGS_KEY);
+      if (raw) {
+        return { ...DEFAULT_QZ_SETTINGS, ...JSON.parse(raw) };
+      }
+    } catch {}
+    return { ...DEFAULT_QZ_SETTINGS };
+  }
+
+  getSettings(): QzTraySettings {
+    return { ...this.settings };
+  }
+
+  saveSettings(updates: Partial<QzTraySettings>): QzTraySettings {
+    this.settings = { ...this.settings, ...updates };
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(QZ_SETTINGS_KEY, JSON.stringify(this.settings));
+      } catch {}
+    }
+    return { ...this.settings };
+  }
+
+  isConnected(): boolean {
+    try {
+      return Boolean(qz?.websocket?.isActive());
+    } catch {
+      return false;
+    }
+  }
+
+  async connect(): Promise<void> {
+    this.configureSecurity();
+    if (this.isConnected()) return;
+
+    try {
+      await qz.websocket.connect({ retries: 1, delay: 0.5 });
+      this.notifyListeners(true);
+    } catch (err: any) {
+      this.notifyListeners(false);
+      const raw = String(err?.message || err || '');
+      if (/Unable to establish connection/i.test(raw) || /closed|refused|network/i.test(raw)) {
+        throw new Error(
+          'QZ Tray ne répond pas sur cet ordinateur. Installez et lancez QZ Tray (icône près de l’horloge), puis réessayez.'
+        );
+      }
+      throw new Error(raw || 'Impossible de se connecter à QZ Tray.');
+    }
+  }
+
+  async disconnect(): Promise<void> {
+    try {
+      if (this.isConnected()) {
+        await qz.websocket.disconnect();
+      }
+    } finally {
+      this.notifyListeners(false);
+    }
+  }
+
+  async listPrinters(): Promise<string[]> {
+    await this.connect();
+    const res = await qz.printers.find();
+    return Array.isArray(res) ? res : res ? [res] : [];
+  }
+
+  async findDefaultPrinter(): Promise<string | null> {
+    await this.connect();
+    try {
+      const name = await qz.printers.getDefault();
+      return name || null;
+    } catch {
+      const list = await this.listPrinters();
+      return list[0] || null;
+    }
+  }
+
+  private async resolvePrinterName(overrideName?: string): Promise<string> {
+    const candidate = (overrideName || this.settings.printerName || '').trim();
+    if (candidate) return candidate;
+    const def = await this.findDefaultPrinter();
+    if (!def) {
+      throw new Error('Aucune imprimante détectée par QZ Tray sur cet ordinateur.');
+    }
+    return def;
+  }
+
+  async kickDrawer(printerName?: string): Promise<void> {
+    await this.connect();
+    const targetPrinter = await this.resolvePrinterName(printerName);
+    const drawerSettings = cashDrawerService.getSettings();
+    const encoder = new EscPosEncoder();
+    encoder.initialize();
+    encoder.openDrawer(
+      drawerSettings.pinNumber,
+      cashDrawerService.getPulseTicks(),
+      drawerSettings.pulseMode
+    );
+    const base64 = uint8ToBase64(encoder.encode());
+    const config = qz.configs.create(targetPrinter);
+    await qz.print(config, [
+      {
+        type: 'raw',
+        format: 'command',
+        flavor: 'base64',
+        data: base64,
+      },
+    ]);
+  }
+
+  async printReceipt(
+    sale: Sale,
+    business: Business,
+    options?: { kickDrawer?: boolean; printerName?: string }
+  ): Promise<QzPrintResult> {
+    try {
+      await this.connect();
+      const targetPrinter = await this.resolvePrinterName(options?.printerName);
+      const { paperWidth, printMode, copies, kickDrawerOnPrint } = this.settings;
+      const shouldKick = Boolean(options?.kickDrawer ?? kickDrawerOnPrint);
+      let drawerKicked = false;
+      let drawerError: string | undefined;
+
+      if (printMode === 'raw_escpos') {
+        const rawBytes = buildEscPosReceiptBytes(sale, business, paperWidth, shouldKick);
+        const config = qz.configs.create(targetPrinter, { copies: Math.max(1, copies || 1) });
+        await qz.print(config, [
+          {
+            type: 'raw',
+            format: 'command',
+            flavor: 'base64',
+            data: uint8ToBase64(rawBytes),
+          },
+        ]);
+        drawerKicked = shouldKick;
+      } else {
+        if (shouldKick) {
+          try {
+            await this.kickDrawer(targetPrinter);
+            drawerKicked = true;
+          } catch (dErr: any) {
+            drawerError = dErr?.message || String(dErr);
+          }
+        }
+
+        const html = stripInteractiveMarkupForSilentHtml(
+          generateReceiptHtml(sale, business, { paperWidth, kickDrawer: false })
+        );
+        const widthMm = paperWidth === '58mm' ? 58 : 80;
+        const config = qz.configs.create(targetPrinter, {
+          copies: Math.max(1, copies || 1),
+          size: { width: widthMm, height: null },
+          units: 'mm',
+          margins: 0,
+          scaleContent: true,
+        });
+        await qz.print(config, [
+          {
+            type: 'pixel',
+            format: 'html',
+            flavor: 'plain',
+            data: html,
+          },
+        ]);
+      }
+
+      return {
+        success: true,
+        printerName: targetPrinter,
+        drawerKicked,
+        drawerError,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Erreur lors de l’impression via QZ Tray.',
+      };
+    }
+  }
+
+  async printAvoir(avoir: Avoir, business: Business): Promise<QzPrintResult> {
+    try {
+      await this.connect();
+      const targetPrinter = await this.resolvePrinterName();
+      const { paperWidth, copies } = this.settings;
+      const html = stripInteractiveMarkupForSilentHtml(
+        generateAvoirHtml(avoir, business, { paperWidth, kickDrawer: false })
+      );
+      const widthMm = paperWidth === '58mm' ? 58 : 80;
+      const config = qz.configs.create(targetPrinter, {
+        copies: Math.max(1, copies || 1),
+        size: { width: widthMm, height: null },
+        units: 'mm',
+        margins: 0,
+        scaleContent: true,
+      });
+      await qz.print(config, [
+        {
+          type: 'pixel',
+          format: 'html',
+          flavor: 'plain',
+          data: html,
+        },
+      ]);
+      return { success: true, printerName: targetPrinter };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Erreur lors de l’impression de l’avoir via QZ Tray.',
+      };
+    }
+  }
+
+  async printTestPage(business: Business): Promise<QzPrintResult> {
+    try {
+      await this.connect();
+      const targetPrinter = await this.resolvePrinterName();
+      const { paperWidth, printMode } = this.settings;
+
+      if (printMode === 'raw_escpos') {
+        const encoder = new EscPosEncoder()
+          .initialize()
+          .align('center')
+          .bold(true)
+          .textLine(business.name.toUpperCase())
+          .divider('-', paperWidth === '58mm' ? 32 : 42)
+          .textLine('TEST IMPRESSION SILENCIEUSE')
+          .textLine('QZ Tray operationnel')
+          .textLine(`Imprimante : ${targetPrinter}`)
+          .textLine(`Date : ${new Date().toLocaleString('fr-FR')}`)
+          .cut();
+
+        const config = qz.configs.create(targetPrinter);
+        await qz.print(config, [
+          {
+            type: 'raw',
+            format: 'command',
+            flavor: 'base64',
+            data: uint8ToBase64(encoder.encode()),
+          },
+        ]);
+      } else {
+        const widthMm = paperWidth === '58mm' ? 58 : 80;
+        const config = qz.configs.create(targetPrinter, {
+          size: { width: widthMm, height: null },
+          units: 'mm',
+          margins: 0,
+          scaleContent: true,
+        });
+        await qz.print(config, [
+          {
+            type: 'pixel',
+            format: 'html',
+            flavor: 'plain',
+            data: buildTestHtml(business, targetPrinter, paperWidth),
+          },
+        ]);
+      }
+
+      return { success: true, printerName: targetPrinter };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Échec du test QZ Tray.',
+      };
+    }
+  }
+}
+
+export const qzTrayService = new QzTrayService();

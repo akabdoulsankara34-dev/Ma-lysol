@@ -18,7 +18,7 @@ import {
   HelpCircle,
   Laptop
 } from 'lucide-react';
-import { cashDrawerService, CashDrawerSettings, CashDrawerLog } from '../../lib/cashDrawerService';
+import { cashDrawerService, CashDrawerSettings, CashDrawerLog, DrawerPulseMode } from '../../lib/cashDrawerService';
 import { blePrinter } from '../../lib/blePrinter';
 
 interface CashDrawerModalProps {
@@ -34,26 +34,36 @@ export const CashDrawerModal: React.FC<CashDrawerModalProps> = ({ onClose, opera
   const [customReason, setCustomReason] = useState('');
   const [isTriggering, setIsTriggering] = useState(false);
   const [lastOpenSuccess, setLastOpenSuccess] = useState<string | null>(null);
-  
-  // Hardware status
-  const [bleDeviceName, setBleDeviceName] = useState<string | null>(blePrinter.getConnectedDeviceName());
+
+  // Real hardware status (never confuse saved name with live connection)
+  const [bleActiveName, setBleActiveName] = useState<string | null>(blePrinter.getActiveConnectedDeviceName());
+  const [bleSavedName, setBleSavedName] = useState<string | null>(blePrinter.getLastPairedDeviceName());
   const [isBleConnecting, setIsBleConnecting] = useState(false);
   const [serialConnecting, setSerialConnecting] = useState(false);
   const [isSerialConnected, setIsSerialConnected] = useState(cashDrawerService.isSerialConnected());
   const [usbConnecting, setUsbConnecting] = useState(false);
   const [isUsbConnected, setIsUsbConnected] = useState(cashDrawerService.isUsbConnected());
   const [usbDeviceName, setUsbDeviceName] = useState<string | null>(cashDrawerService.getConnectedUsbName());
-  
-  const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [usbSavedName, setUsbSavedName] = useState<string | null>(cashDrawerService.getSavedUsbName());
+
+  const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
+
+  const refreshHardwareState = () => {
+    setBleActiveName(blePrinter.getActiveConnectedDeviceName());
+    setBleSavedName(blePrinter.getLastPairedDeviceName());
+    setIsUsbConnected(cashDrawerService.isUsbConnected());
+    setUsbDeviceName(cashDrawerService.getConnectedUsbName());
+    setUsbSavedName(cashDrawerService.getSavedUsbName());
+    setIsSerialConnected(cashDrawerService.isSerialConnected());
+  };
 
   useEffect(() => {
     setLogs(cashDrawerService.getLogs());
-    // Fast pre-warm BLE connection in background
+    refreshHardwareState();
+    // Attempt silent background BLE reconnect and reflect actual live state
     blePrinter.ensureConnected().then(() => {
-      setBleDeviceName(blePrinter.getConnectedDeviceName());
+      refreshHardwareState();
     });
-    setIsUsbConnected(cashDrawerService.isUsbConnected());
-    setUsbDeviceName(cashDrawerService.getConnectedUsbName());
   }, []);
 
   const handleToggleAutoOpen = (val: boolean) => {
@@ -76,27 +86,72 @@ export const CashDrawerModal: React.FC<CashDrawerModalProps> = ({ onClose, opera
     setSettings(updated);
   };
 
-  const handleManualOpen = async () => {
+  const handleChangePin = (pinNumber: 0 | 1) => {
+    const updated = cashDrawerService.saveSettings({ pinNumber });
+    setSettings(updated);
+  };
+
+  const handleChangePulseDuration = (pulseDurationMs: number) => {
+    const updated = cashDrawerService.saveSettings({ pulseDurationMs });
+    setSettings(updated);
+  };
+
+  const handleChangePulseMode = (pulseMode: DrawerPulseMode) => {
+    const updated = cashDrawerService.saveSettings({ pulseMode });
+    setSettings(updated);
+  };
+
+  const handleChangeBaudRate = (serialBaudRate: number) => {
+    const updated = cashDrawerService.saveSettings({ serialBaudRate });
+    setSettings(updated);
+  };
+
+  const handleManualOpen = async (pinOverride?: 0 | 1) => {
     setIsTriggering(true);
     setFeedbackMsg(null);
-    const finalReason = manualReason === 'Autre motif...' ? (customReason.trim() || 'Ouverture manuelle') : manualReason;
+    const activePin = pinOverride ?? settings.pinNumber;
+    const baseReason = manualReason === 'Autre motif...' ? (customReason.trim() || 'Ouverture manuelle') : manualReason;
+    const finalReason = pinOverride !== undefined ? `Test RJ11 Pin ${pinOverride === 0 ? '2' : '5'}` : baseReason;
 
     try {
       const res = await cashDrawerService.triggerDrawer({
         reason: finalReason,
         isManual: true,
         operatorName,
-        force: true
+        force: true,
+        pinOverride: activePin,
       });
 
-      setLastOpenSuccess(new Date().toLocaleTimeString('fr-FR'));
+      refreshHardwareState();
       setLogs(cashDrawerService.getLogs());
-      setFeedbackMsg({
-        type: 'success',
-        text: `Tiroir-caisse déclenché avec succès (${res.hardwareKicked ? 'Signal matériel transmis (USB/Série/BLE)' : 'Simulation sonore active'}) !`
-      });
+
+      if (res.hardwareKicked) {
+        const ports: string[] = [];
+        if (res.hardwareDetails.usb) ports.push('USB');
+        if (res.hardwareDetails.serial) ports.push('Port COM');
+        if (res.hardwareDetails.bluetooth) ports.push('Bluetooth');
+        setLastOpenSuccess(new Date().toLocaleTimeString('fr-FR'));
+        setFeedbackMsg({
+          type: 'success',
+          text: `Impulsion envoyée au tiroir-caisse via ${ports.join(' + ')} (Pin ${activePin === 0 ? '2' : '5'}, ${settings.pulseDurationMs} ms).`,
+        });
+      } else {
+        const errorList = [
+          res.hardwareErrors.usb ? `USB : ${res.hardwareErrors.usb}` : '',
+          res.hardwareErrors.serial ? `Série : ${res.hardwareErrors.serial}` : '',
+          res.hardwareErrors.bluetooth ? `Bluetooth : ${res.hardwareErrors.bluetooth}` : '',
+        ].filter(Boolean);
+
+        setFeedbackMsg({
+          type: errorList.length > 0 ? 'error' : 'warning',
+          text:
+            errorList.length > 0
+              ? `Échec d'envoi matériel — ${errorList.join(' | ')}`
+              : "Aucune imprimante USB, Série ou Bluetooth n'est actuellement connectée : seul le son a été joué. Associez votre imprimante ci-dessous ou configurez le pilote Windows dans l'onglet « Pilote USB & Reçu ».",
+        });
+      }
     } catch (err: any) {
-      setFeedbackMsg({ type: 'error', text: err.message || 'Erreur lors de l\'ouverture du tiroir' });
+      setFeedbackMsg({ type: 'error', text: err.message || "Erreur lors de l'ouverture du tiroir" });
     } finally {
       setIsTriggering(false);
     }
@@ -107,13 +162,20 @@ export const CashDrawerModal: React.FC<CashDrawerModalProps> = ({ onClose, opera
     setFeedbackMsg(null);
     try {
       const res = await blePrinter.connect(true);
-      setBleDeviceName(res.name);
+      refreshHardwareState();
       setFeedbackMsg({ type: 'success', text: `Connecté à l'imprimante thermique BLE : ${res.name}` });
     } catch (err: any) {
+      refreshHardwareState();
       setFeedbackMsg({ type: 'error', text: err.message });
     } finally {
       setIsBleConnecting(false);
     }
+  };
+
+  const handleDisconnectBle = async () => {
+    await blePrinter.disconnect();
+    refreshHardwareState();
+    setFeedbackMsg({ type: 'warning', text: 'Imprimante Bluetooth déconnectée.' });
   };
 
   const handleConnectUsb = async () => {
@@ -121,28 +183,41 @@ export const CashDrawerModal: React.FC<CashDrawerModalProps> = ({ onClose, opera
     setFeedbackMsg(null);
     try {
       const name = await cashDrawerService.connectUsb();
-      setIsUsbConnected(true);
-      setUsbDeviceName(name);
+      refreshHardwareState();
       setFeedbackMsg({ type: 'success', text: `Imprimante USB connectée avec succès : ${name}` });
     } catch (err: any) {
+      refreshHardwareState();
       setFeedbackMsg({ type: 'error', text: err.message });
     } finally {
       setUsbConnecting(false);
     }
   };
 
+  const handleDisconnectUsb = async () => {
+    await cashDrawerService.disconnectUsb();
+    refreshHardwareState();
+    setFeedbackMsg({ type: 'warning', text: 'Imprimante USB déconnectée.' });
+  };
+
   const handleConnectSerial = async () => {
     setSerialConnecting(true);
     setFeedbackMsg(null);
     try {
-      await cashDrawerService.connectSerial();
-      setIsSerialConnected(true);
-      setFeedbackMsg({ type: 'success', text: 'Imprimante / tiroir USB/Série connecté avec succès.' });
+      await cashDrawerService.connectSerial(settings.serialBaudRate);
+      refreshHardwareState();
+      setFeedbackMsg({ type: 'success', text: `Imprimante / tiroir USB/Série connecté (${settings.serialBaudRate} bauds).` });
     } catch (err: any) {
+      refreshHardwareState();
       setFeedbackMsg({ type: 'error', text: err.message });
     } finally {
       setSerialConnecting(false);
     }
+  };
+
+  const handleDisconnectSerial = async () => {
+    await cashDrawerService.disconnectSerial();
+    refreshHardwareState();
+    setFeedbackMsg({ type: 'warning', text: 'Port série déconnecté.' });
   };
 
   return (
@@ -222,37 +297,75 @@ export const CashDrawerModal: React.FC<CashDrawerModalProps> = ({ onClose, opera
         {/* Content Area */}
         <div className="p-5 overflow-y-auto flex-1 space-y-4">
           {feedbackMsg && (
-            <div className={`p-3 rounded-xl text-xs font-semibold flex items-center space-x-2 ${
-              feedbackMsg.type === 'success' 
-                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' 
-                : 'bg-rose-50 text-rose-800 border border-rose-200'
+            <div className={`p-3 rounded-xl text-xs font-semibold flex items-start space-x-2 ${
+              feedbackMsg.type === 'success'
+                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                : feedbackMsg.type === 'warning'
+                  ? 'bg-amber-50 text-amber-900 border border-amber-300'
+                  : 'bg-rose-50 text-rose-800 border border-rose-200'
             }`}>
-              {feedbackMsg.type === 'success' ? <Check className="h-4 w-4 shrink-0" /> : <AlertCircle className="h-4 w-4 shrink-0" />}
-              <span>{feedbackMsg.text}</span>
+              {feedbackMsg.type === 'success' ? <Check className="h-4 w-4 shrink-0 mt-0.5" /> : <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />}
+              <span className="leading-snug">{feedbackMsg.text}</span>
             </div>
           )}
 
           {/* TAB 1: CONTROL & TEST */}
           {activeTab === 'control' && (
             <div className="space-y-4">
-              <div className="bg-gradient-to-br from-amber-50 to-orange-50/50 border border-amber-200/80 rounded-2xl p-4 text-center">
-                <p className="text-xs font-semibold text-amber-900 mb-1">Déclenchement Instantané</p>
-                <p className="text-xs text-amber-700 mb-4">
-                  Envoie le signal d'ouverture RJ11/ESC/POS au tiroir connecté et joue le carillon de caisse enregistreuse.
-                </p>
+              <div className="bg-gradient-to-br from-amber-50 to-orange-50/50 border border-amber-200/80 rounded-2xl p-4 text-center space-y-3">
+                <div>
+                  <p className="text-xs font-semibold text-amber-900 mb-1">Déclenchement Instantané</p>
+                  <p className="text-xs text-amber-700">
+                    Envoie le signal RJ11/ESC/POS sur <strong>Pin {settings.pinNumber === 0 ? '2' : '5'}</strong> ({settings.pulseDurationMs} ms, mode <code>{settings.pulseMode.toUpperCase()}</code>).
+                  </p>
+                </div>
 
                 <button
-                  onClick={handleManualOpen}
+                  onClick={() => void handleManualOpen()}
                   disabled={isTriggering}
-                  className="w-full bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-700 hover:to-amber-600 text-white font-black py-4 px-6 rounded-xl shadow-lg shadow-amber-500/25 flex items-center justify-center space-x-3 transition transform active:scale-98 cursor-pointer disabled:opacity-50 text-base"
+                  className="w-full bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-700 hover:to-amber-600 text-white font-black py-4 px-6 rounded-xl shadow-lg shadow-amber-500/25 flex items-center justify-center space-x-3 transition transform active:scale-98 cursor-pointer disabled:opacity-50 text-sm sm:text-base"
                 >
-                  <Unlock className={`h-6 w-6 ${isTriggering ? 'animate-bounce' : ''}`} />
-                  <span>{isTriggering ? 'Ouverture en cours...' : 'OUVRIR LE TIROIR-CAISSE MAINTENANT'}</span>
+                  <Unlock className={`h-5 w-5 sm:h-6 sm:w-6 ${isTriggering ? 'animate-bounce' : ''}`} />
+                  <span>{isTriggering ? 'Envoi en cours...' : 'OUVRIR LE TIROIR-CAISSE MAINTENANT'}</span>
                 </button>
 
+                {/* Quick Pin 2 / Pin 5 Test Buttons */}
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={isTriggering}
+                    onClick={() => {
+                      handleChangePin(0);
+                      void handleManualOpen(0);
+                    }}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
+                      settings.pinNumber === 0
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    Tester Pin 2 (Standard)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isTriggering}
+                    onClick={() => {
+                      handleChangePin(1);
+                      void handleManualOpen(1);
+                    }}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
+                      settings.pinNumber === 1
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    Tester Pin 5 (Alternatif)
+                  </button>
+                </div>
+
                 {lastOpenSuccess && (
-                  <p className="text-[11px] text-emerald-700 font-semibold mt-2.5 flex items-center justify-center gap-1">
-                    <Check className="h-3 w-3" /> Dernière ouverture enregistrée à {lastOpenSuccess}
+                  <p className="text-[11px] text-emerald-700 font-semibold flex items-center justify-center gap-1">
+                    <Check className="h-3 w-3" /> Dernière impulsion matérielle envoyée à {lastOpenSuccess}
                   </p>
                 )}
               </div>
@@ -301,82 +414,140 @@ export const CashDrawerModal: React.FC<CashDrawerModalProps> = ({ onClose, opera
                 
                 {/* WebUSB Direct Printer */}
                 {cashDrawerService.isUsbSupported() && (
-                  <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
-                    <div className="flex items-center space-x-2.5">
-                      <div className={`h-8 w-8 rounded-lg flex items-center justify-center ${
+                  <div className="flex items-center justify-between gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+                    <div className="flex items-center space-x-2.5 min-w-0">
+                      <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
                         isUsbConnected ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'
                       }`}>
                         <Usb className="h-4 w-4" />
                       </div>
-                      <div>
-                        <div className="flex items-center gap-1.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <p className="font-bold text-slate-800">Imprimante Thermique USB Directe</p>
-                          {isUsbConnected && (
-                            <span className="text-[9px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded font-bold">Actif</span>
-                          )}
+                          {isUsbConnected ? (
+                            <span className="text-[9px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-bold">Connecté</span>
+                          ) : usbSavedName ? (
+                            <span className="text-[9px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">Déconnecté</span>
+                          ) : null}
                         </div>
-                        <p className="text-[11px] text-slate-500">
-                          {usbDeviceName ? `Connecté : ${usbDeviceName}` : 'Xprinter, POS-80, Epson, etc. (WebUSB)'}
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {isUsbConnected && usbDeviceName
+                            ? `Actif : ${usbDeviceName}`
+                            : usbSavedName
+                              ? `Mémorisé : ${usbSavedName} (hors ligne)`
+                              : 'Xprinter, POS-80, Epson, etc. (WebUSB)'}
                         </p>
                       </div>
                     </div>
-                    <button
-                      onClick={handleConnectUsb}
-                      disabled={usbConnecting}
-                      className="bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
-                    >
-                      {usbConnecting ? 'Recherche...' : isUsbConnected ? 'Reconfigurer' : 'Associer USB'}
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isUsbConnected && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDisconnectUsb()}
+                          className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-2.5 py-1.5 rounded-lg text-xs transition cursor-pointer"
+                        >
+                          Déco.
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleConnectUsb()}
+                        disabled={usbConnecting}
+                        className="bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
+                      >
+                        {usbConnecting ? 'Recherche...' : isUsbConnected ? 'Changer' : 'Associer USB'}
+                      </button>
+                    </div>
                   </div>
                 )}
 
                 {/* Bluetooth POS Printer */}
-                <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
-                  <div className="flex items-center space-x-2.5">
-                    <div className={`h-8 w-8 rounded-lg flex items-center justify-center ${
-                      bleDeviceName ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-500'
+                <div className="flex items-center justify-between gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+                  <div className="flex items-center space-x-2.5 min-w-0">
+                    <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
+                      bleActiveName ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-500'
                     }`}>
                       <Bluetooth className="h-4 w-4" />
                     </div>
-                    <div>
-                      <p className="font-bold text-slate-800">Imprimante Ticket BLE (POS-80)</p>
-                      <p className="text-[11px] text-slate-500">
-                        {bleDeviceName ? `Connecté : ${bleDeviceName}` : 'Bluetooth sans fil'}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="font-bold text-slate-800">Imprimante Ticket BLE (POS-80)</p>
+                        {bleActiveName ? (
+                          <span className="text-[9px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-bold">Connecté</span>
+                        ) : bleSavedName ? (
+                          <span className="text-[9px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">Déconnecté</span>
+                        ) : null}
+                      </div>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {bleActiveName
+                          ? `Actif : ${bleActiveName}`
+                          : bleSavedName
+                            ? `Mémorisé : ${bleSavedName} (appuyez sur Reconnecter)`
+                            : 'Bluetooth sans fil'}
                       </p>
                     </div>
                   </div>
-                  <button
-                    onClick={handleConnectBle}
-                    disabled={isBleConnecting}
-                    className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition cursor-pointer"
-                  >
-                    {isBleConnecting ? 'Recherche...' : bleDeviceName ? 'Reconnexion' : 'Connecter'}
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {bleActiveName && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDisconnectBle()}
+                        className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-2.5 py-1.5 rounded-lg text-xs transition cursor-pointer"
+                      >
+                        Déco.
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleConnectBle()}
+                      disabled={isBleConnecting}
+                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
+                    >
+                      {isBleConnecting ? 'Connexion...' : bleSavedName && !bleActiveName ? 'Reconnecter' : bleActiveName ? 'Changer' : 'Connecter'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* USB / Web Serial Port COM */}
                 {cashDrawerService.isSerialSupported() && (
-                  <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
-                    <div className="flex items-center space-x-2.5">
-                      <div className={`h-8 w-8 rounded-lg flex items-center justify-center ${
+                  <div className="flex items-center justify-between gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+                    <div className="flex items-center space-x-2.5 min-w-0">
+                      <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
                         isSerialConnected ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'
                       }`}>
                         <Usb className="h-4 w-4" />
                       </div>
-                      <div>
-                        <p className="font-bold text-slate-800">Port Série Virtuel (COM / CH340)</p>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-bold text-slate-800">Port Série Virtuel (COM / CH340)</p>
+                          {isSerialConnected && (
+                            <span className="text-[9px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-bold">Connecté</span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-slate-500">
-                          {isSerialConnected ? 'Port COM actif' : 'Convertisseur USB-Série RJ11'}
+                          {isSerialConnected ? `Port COM actif (${settings.serialBaudRate} bauds)` : `Convertisseur USB-Série RJ11 (${settings.serialBaudRate} bauds)`}
                         </p>
                       </div>
                     </div>
-                    <button
-                      onClick={handleConnectSerial}
-                      disabled={serialConnecting || isSerialConnected}
-                      className="bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
-                    >
-                      {serialConnecting ? 'Connexion...' : isSerialConnected ? 'Connecté' : 'Associer COM'}
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isSerialConnected && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDisconnectSerial()}
+                          className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-2.5 py-1.5 rounded-lg text-xs transition cursor-pointer"
+                        >
+                          Déco.
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleConnectSerial()}
+                        disabled={serialConnecting}
+                        className="bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
+                      >
+                        {serialConnecting ? 'Connexion...' : isSerialConnected ? 'Changer' : 'Associer COM'}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -463,7 +634,7 @@ export const CashDrawerModal: React.FC<CashDrawerModalProps> = ({ onClose, opera
               {/* Instant Test Button */}
               <button
                 type="button"
-                onClick={handleManualOpen}
+                onClick={() => void handleManualOpen()}
                 disabled={isTriggering}
                 className="w-full bg-slate-900 hover:bg-black text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center space-x-2 transition cursor-pointer"
               >
@@ -555,14 +726,71 @@ export const CashDrawerModal: React.FC<CashDrawerModalProps> = ({ onClose, opera
                 </div>
               </div>
 
-              {/* Hardware pin configuration */}
-              <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 space-y-1.5">
+              {/* Hardware pin & pulse configuration */}
+              <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 space-y-3">
                 <p className="font-bold flex items-center gap-1.5">
                   <ShieldCheck className="h-4 w-4 text-amber-700" />
-                  Compatibilité Matérielle ESC/POS & Ports RJ11/RJ12
+                  Réglages Matériels RJ11/RJ12 & ESC/POS
                 </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-amber-950 mb-1">Broche RJ11 (Pin)</label>
+                    <select
+                      value={settings.pinNumber}
+                      onChange={(e) => handleChangePin(Number(e.target.value) === 1 ? 1 : 0)}
+                      className="w-full bg-white border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800"
+                    >
+                      <option value={0}>Pin 2 (Standard Epson/Xprinter)</option>
+                      <option value={1}>Pin 5 (Tiroir secondaire / alternatif)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-amber-950 mb-1">Durée d'impulsion</label>
+                    <select
+                      value={settings.pulseDurationMs}
+                      onChange={(e) => handleChangePulseDuration(Number(e.target.value))}
+                      className="w-full bg-white border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800"
+                    >
+                      <option value={50}>50 ms (rapide)</option>
+                      <option value={100}>100 ms (recommandé)</option>
+                      <option value={150}>150 ms (renforcé)</option>
+                      <option value={200}>200 ms (solénoïde lourd)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-amber-950 mb-1">Commande ESC/POS</label>
+                    <select
+                      value={settings.pulseMode}
+                      onChange={(e) => handleChangePulseMode(e.target.value as DrawerPulseMode)}
+                      className="w-full bg-white border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800"
+                    >
+                      <option value="esc_p">ESC p (Standard compatible)</option>
+                      <option value="dle_dc4">DLE DC4 (Temps réel)</option>
+                      <option value="both">ESC p + DLE DC4 (Les deux)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-amber-950 mb-1">Vitesse Port Série (COM)</label>
+                    <select
+                      value={settings.serialBaudRate}
+                      onChange={(e) => handleChangeBaudRate(Number(e.target.value))}
+                      className="w-full bg-white border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800"
+                    >
+                      <option value={9600}>9600 bauds (Standard)</option>
+                      <option value={19200}>19200 bauds</option>
+                      <option value={38400}>38400 bauds</option>
+                      <option value={57600}>57600 bauds</option>
+                      <option value={115200}>115200 bauds</option>
+                    </select>
+                  </div>
+                </div>
+
                 <p className="text-[11px] text-amber-800 leading-relaxed">
-                  Le signal envoyé correspond aux commandes standards ESC/POS (code <code>ESC p 0 25 250</code> et <code>DLE DC4 1 0 5</code>) transmises via le connecteur RJ11/RJ12 de l'imprimante ticket vers le tiroir-caisse.
+                  Si le tiroir ne réagit pas sur <strong>Pin 2</strong>, essayez <strong>Pin 5</strong> puis augmentez la durée à <strong>150 ms</strong>. Sur Windows avec une imprimante USB standard, vérifiez que le pilote n'occupe pas le port ou activez l'ouverture dans les Propriétés Windows de l'imprimante.
                 </p>
               </div>
             </div>
@@ -599,6 +827,11 @@ export const CashDrawerModal: React.FC<CashDrawerModalProps> = ({ onClose, opera
                         </div>
                         <p className="text-[10px] text-slate-500">
                           Par <span className="font-semibold">{log.operatorName || 'Caissier'}</span>
+                          {log.hardwareSummary && (
+                            <span className={`ml-1.5 font-semibold ${log.hardwareKicked ? 'text-emerald-700' : 'text-amber-700'}`}>
+                              • {log.hardwareSummary}
+                            </span>
+                          )}
                         </p>
                       </div>
 

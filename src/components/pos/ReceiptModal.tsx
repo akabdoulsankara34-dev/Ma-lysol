@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { blePrinter, EscPosEncoder } from '../../lib/blePrinter';
 import { cashDrawerService } from '../../lib/cashDrawerService';
+import { qzTrayService } from '../../lib/qzTrayService';
 import { CancelSaleModal } from './CancelSaleModal';
 import { 
   printReceipt, 
@@ -50,7 +51,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
   const [bleStatus, setBleStatus] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
   const [printFallback, setPrintFallback] = useState<{ blobUrl?: string; message?: string } | null>(null);
   const [showCancelModal, setShowCancelModal] = useState(false);
-  const [bleDeviceName, setBleDeviceName] = useState<string | null>(blePrinter.getConnectedDeviceName());
+  const [bleDeviceName, setBleDeviceName] = useState<string | null>(blePrinter.getActiveConnectedDeviceName());
   const [autoOpenDrawerOnPrint, setAutoOpenDrawerOnPrint] = useState(
     cashDrawerService.getSettings().autoOpenOnPrint
   );
@@ -66,7 +67,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
     let isMounted = true;
     blePrinter.ensureConnected().then(() => {
       if (isMounted) {
-        setBleDeviceName(blePrinter.getConnectedDeviceName());
+        setBleDeviceName(blePrinter.getActiveConnectedDeviceName());
       }
     });
     return () => {
@@ -77,15 +78,42 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
   const handleOpenDrawer = async () => {
     setIsDrawerOpening(true);
     try {
-      await cashDrawerService.triggerDrawer({
+      const res = await cashDrawerService.triggerDrawer({
         reason: `Reçu ${sale.receiptNumber} (Action Rapide Tiroir)`,
         paymentMethod: sale.paymentMethod,
         saleId: sale.id,
         isManual: true,
         force: true
       });
-      setBleStatus({ type: 'success', message: 'Caisse à monnaie ouverte avec succès !' });
-      setTimeout(() => setBleStatus(null), 3500);
+      let qzKicked = false;
+      if (qzTrayService.getSettings().enabled) {
+        try {
+          await qzTrayService.kickDrawer();
+          qzKicked = true;
+        } catch (qzErr) {
+          console.warn('QZ Tray drawer kick error:', qzErr);
+        }
+      }
+      if (res.hardwareKicked || qzKicked) {
+        const ports: string[] = [];
+        if (qzKicked) ports.push('QZ Tray');
+        if (res.hardwareDetails.usb) ports.push('USB');
+        if (res.hardwareDetails.serial) ports.push('COM');
+        if (res.hardwareDetails.bluetooth) ports.push('Bluetooth');
+        setBleStatus({
+          type: 'success',
+          message: `Signal d'ouverture envoyé au tiroir (${ports.join(' + ')}) !`,
+        });
+      } else {
+        const errDetail = res.hardwareErrors.usb || res.hardwareErrors.serial || res.hardwareErrors.bluetooth;
+        setBleStatus({
+          type: 'info',
+          message: errDetail
+            ? `Échec d'envoi matériel : ${errDetail}`
+            : 'Aucune imprimante USB/Série/BLE/QZ Tray connectée : ouverture physique non envoyée (configurez-la dans Paramètres → Matériel Caisse).',
+        });
+      }
+      setTimeout(() => setBleStatus(null), res.hardwareKicked || qzKicked ? 3500 : 6000);
     } catch (err: any) {
       setBleStatus({ type: 'error', message: err.message || 'Erreur tiroir-caisse' });
     } finally {
@@ -110,7 +138,39 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
     setIsPrinting(true);
     setPrintFallback(null);
     try {
-      // 1. Actionner l'ouverture de la caisse à monnaie avec la validation de l'impression (USB / Série / Bluetooth)
+      const qzSettings = qzTrayService.getSettings();
+      const drawerSettings = cashDrawerService.getSettings();
+      const isCashOrSplit = sale.paymentMethod === 'cash' || sale.paymentMethod === 'split';
+      const allowDrawerByPayment = !drawerSettings.openOnlyOnCashOrSplit || isCashOrSplit;
+
+      // 0. Priority: Silent Desktop Printing via QZ Tray (no browser print dialog)
+      if (qzSettings.enabled) {
+        const shouldQzKick =
+          autoOpenDrawerOnPrint && qzSettings.kickDrawerOnPrint && allowDrawerByPayment;
+        const qzRes = await qzTrayService.printReceipt(sale, business, {
+          kickDrawer: shouldQzKick,
+        });
+        if (qzRes.success) {
+          setBleStatus({
+            type: 'success',
+            message: qzRes.drawerKicked
+              ? `Ticket imprimé sans dialogue (${qzRes.printerName}) & tiroir ouvert !`
+              : `Ticket imprimé sans dialogue sur « ${qzRes.printerName} » !`,
+          });
+          setTimeout(() => setBleStatus(null), 3500);
+          return;
+        }
+        if (!qzSettings.fallbackToBrowser) {
+          setBleStatus({
+            type: 'error',
+            message: qzRes.error || 'QZ Tray indisponible. Vérifiez que le logiciel est lancé.',
+          });
+          return;
+        }
+        console.warn('QZ Tray unavailable, falling back to browser print:', qzRes.error);
+      }
+
+      // 1. Actionner l'ouverture du tiroir UNE SEULE FOIS si activée (respecte les réglages espèces/mixtes)
       let drawerKicked = false;
       if (autoOpenDrawerOnPrint) {
         try {
@@ -119,22 +179,21 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
             paymentMethod: sale.paymentMethod,
             saleId: sale.id,
             operatorName: sale.sellerName,
-            force: true
           });
-          drawerKicked = drawerRes.opened;
+          drawerKicked = drawerRes.hardwareKicked;
         } catch (drawerErr) {
           console.warn('Erreur ouverture caisse à l\'impression:', drawerErr);
         }
       }
 
-      // 2. Lancer l'impression vers le pilote d'impression USB / système
-      const result = await printReceipt(sale, business, { paperWidth: '80mm' });
+      // 2. Lancer l'impression sans re-déclencher un deuxième kick (kickDrawer: false)
+      const result = await printReceipt(sale, business, { paperWidth: '80mm', kickDrawer: false });
       if (result.success) {
-        setBleStatus({ 
-          type: 'success', 
-          message: drawerKicked 
-            ? 'Impression lancée & Caisse à monnaie ouverte (USB / RJ11) !' 
-            : 'Boîte d\'impression ouverte avec succès !' 
+        setBleStatus({
+          type: 'success',
+          message: drawerKicked
+            ? 'Impression lancée & impulsion envoyée au tiroir-caisse (RJ11) !'
+            : "Boîte d'impression ouverte (pilote système).",
         });
         setTimeout(() => setBleStatus(null), 3500);
       } else {
@@ -144,8 +203,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
         });
         setBleStatus({
           type: 'info',
-          message: drawerKicked 
-            ? 'Caisse ouverte ! Cliquez ci-dessous pour ouvrir le ticket :' 
+          message: drawerKicked
+            ? 'Impulsion tiroir envoyée ! Cliquez ci-dessous pour ouvrir le ticket :'
             : 'Cliquez ci-dessous pour ouvrir le ticket dans un nouvel onglet ou le télécharger.'
         });
       }
@@ -169,24 +228,26 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
     setIsBlePrinting(true);
     setBleStatus({ type: 'info', message: 'Connexion à l\'imprimante POS-80 BLE...' });
 
-    // Also trigger cash drawer kick & sound feedback on BLE print validation
-    if (autoOpenDrawerOnPrint) {
-      cashDrawerService.triggerDrawerOnPrintValidation({
-        receiptNumber: sale.receiptNumber,
-        paymentMethod: sale.paymentMethod,
-        saleId: sale.id,
-        operatorName: sale.sellerName,
-        force: true
-      }).catch(console.warn);
-    }
+    const drawerSettings = cashDrawerService.getSettings();
+    const isCashOrSplit = sale.paymentMethod === 'cash' || sale.paymentMethod === 'split';
+    const shouldEmbedDrawerKick =
+      autoOpenDrawerOnPrint && (!drawerSettings.openOnlyOnCashOrSplit || isCashOrSplit);
 
     try {
       // Build ESC/POS Byte Stream
       const encoder = new EscPosEncoder();
-      
+
       // Store Header
-      encoder.initialize()
-        .openDrawer(0) // Automatically pop cash drawer open via RJ11 when printing ticket
+      encoder.initialize();
+      if (shouldEmbedDrawerKick) {
+        // Embed a single configured RJ11 kick pulse directly in the receipt stream (avoids double kick)
+        encoder.openDrawer(
+          drawerSettings.pinNumber,
+          cashDrawerService.getPulseTicks(),
+          drawerSettings.pulseMode
+        );
+      }
+      encoder
         .doubleStrike(true)
         .align('center')
         .bold(true)
@@ -266,7 +327,6 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
       encoder.divider('=', 42)
         .align('center')
         .textLine(business.receiptFooter || 'Merci pour votre achat !')
-        .textLine('BizPilot BF POS80 BLE')
         .cut();
 
       const rawBytes = encoder.encode();
@@ -287,11 +347,17 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
 
   // Automatic print on newly validated sale (not when reviewing old sales from history)
   useEffect(() => {
+    hasAutoPrintedRef.current = false;
+  }, [sale.id]);
+
+  useEffect(() => {
     if (!autoPrint || hasAutoPrintedRef.current) return;
     hasAutoPrintedRef.current = true;
 
     const timer = setTimeout(() => {
-      if (blePrinter.isConnected()) {
+      if (qzTrayService.getSettings().enabled) {
+        handlePrint();
+      } else if (blePrinter.isConnected()) {
         handleBlePrint();
       } else {
         handlePrint();
@@ -299,7 +365,28 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [autoPrint]);
+  }, [autoPrint, sale.id]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (showCancelModal) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        if (qzTrayService.getSettings().enabled) {
+          handlePrint();
+        } else if (blePrinter.isConnected()) {
+          handleBlePrint();
+        } else {
+          handlePrint();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCancelModal, sale.id]);
 
   // Generate WhatsApp preformatted receipt message
   const handleShareWhatsApp = () => {
@@ -370,6 +457,18 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
     };
 
     try {
+      const qzSettings = qzTrayService.getSettings();
+      if (qzSettings.enabled) {
+        const qzRes = await qzTrayService.printAvoir(generatedAvoirData, business);
+        if (qzRes.success) {
+          setBleStatus({
+            type: 'success',
+            message: `Ticket d'Avoir N° ${generatedAvoirData.numero} imprimé sans dialogue (${qzRes.printerName}) !`,
+          });
+          setTimeout(() => setBleStatus(null), 4000);
+          return;
+        }
+      }
       if (blePrinter.isConnected()) {
         const res = await printAvoirEscPos(generatedAvoirData, business);
         if (res.success) {
@@ -421,6 +520,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
           >
             {/* Store Header */}
             <div className="text-center space-y-1 pb-3 border-b-2 border-dashed border-slate-900">
+              {business.logoUrl && (
+                <img
+                  src={business.logoUrl}
+                  alt={business.name}
+                  className="h-14 max-w-[160px] w-auto object-contain mx-auto mb-1.5"
+                />
+              )}
               <p className="font-black text-base tracking-wide text-black">{business.name.toUpperCase()}</p>
               {business.city && <p className="text-xs font-bold text-black">{business.city}</p>}
               {business.phone && <p className="text-xs font-bold text-black">Tél : {business.phone}</p>}
@@ -562,7 +668,6 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
             {/* Footer */}
             <div className="text-center pt-1 text-xs text-black leading-snug font-bold">
               <p>{business.receiptFooter || 'Merci pour votre achat et à très bientôt !'}</p>
-              <p className="mt-2 text-[10px] font-black text-black uppercase tracking-wider">BizPilot Burkina • Gestion de Caisse</p>
             </div>
           </div>
         </div>

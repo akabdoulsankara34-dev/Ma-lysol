@@ -25,6 +25,7 @@ import { AvoirsView } from './components/avoirs/AvoirsView';
 import { CustomerDisplayView } from './components/pos/CustomerDisplayView';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { HowToUseView } from './components/help/HowToUseView';
+import { GeminiAssistantView } from './components/chat/GeminiAssistantView';
 import { PosDigiSoliaBridge } from './digisolia/features/PosDigiSoliaBridge';
 import {
   AboutView,
@@ -104,6 +105,7 @@ const MainLayout: React.FC = () => {
             onReset={() => setActiveTab('pos')}
           >
             {activeTab === 'pos' && <PosView />}
+            {activeTab === 'assistant' && <GeminiAssistantView />}
             {activeTab === 'cash_register' && <CashRegisterView />}
             {activeTab === 'products' && <ProductsView />}
             {activeTab === 'stock' && (isStockManager ? <StockView /> : <PosView />)}

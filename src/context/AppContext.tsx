@@ -23,8 +23,12 @@ import {
   Invoice,
   InvoiceItem,
   QueuedMutation,
-  Avoir
+  Avoir,
+  InventorySession,
+  InventoryItemCount,
+  InventoryScope
 } from '../types';
+import { computeInventorySummary } from '../lib/inventoryReport';
 import { 
   initialBusinesses,
   initialBusiness, 
@@ -163,6 +167,28 @@ interface AppContextType {
     }
   ) => Promise<void>;
   stockMovements: StockMovement[];
+  inventorySessions: InventorySession[];
+  createInventorySession: (params: {
+    title: string;
+    scope: InventoryScope;
+    categoryFilter?: string;
+    notes?: string;
+  }) => Promise<InventorySession>;
+  saveInventorySessionDraft: (
+    sessionId: string,
+    items: InventoryItemCount[],
+    notes?: string
+  ) => Promise<void>;
+  validateInventorySession: (
+    sessionId: string,
+    items: InventoryItemCount[],
+    options: {
+      applyToStock: boolean;
+      recordShortageAsExpense?: boolean;
+      notes?: string;
+    }
+  ) => Promise<InventorySession>;
+  cancelInventorySession: (sessionId: string, notes?: string) => Promise<void>;
   applyExpiryDiscount: (productId: string, discountPercentage: number) => Promise<void>;
   declareDamagedLoss: (productId: string, quantity: number, reason: string) => Promise<void>;
 
@@ -420,6 +446,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [stockMovements, setStockMovements] = useState<StockMovement[]>(
     initialCached?.stockMovements || initialStockMovements
   );
+  const [inventorySessions, setInventorySessions] = useState<InventorySession[]>(
+    initialCached?.inventorySessions || []
+  );
   const [cashSessions, setCashSessions] = useState<CashSession[]>(
     initialCached?.cashSessions || initialCashSessions
   );
@@ -444,6 +473,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [cart, setCart] = useState<CartItem[]>([]);
+  const cartRef = useRef<CartItem[]>(cart);
+  cartRef.current = cart;
+  const isCompletingSaleRef = useRef<boolean>(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [activeTab, setActiveTabRaw] = useState<NavigationTab>('pos');
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState<boolean>(false);
@@ -497,6 +529,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   expensesRef.current = expenses;
   const stockMovementsRef = useRef<StockMovement[]>(stockMovements);
   stockMovementsRef.current = stockMovements;
+  const inventorySessionsRef = useRef<InventorySession[]>(inventorySessions);
+  inventorySessionsRef.current = inventorySessions;
+  const validatingInventoryRef = useRef<boolean>(false);
   const cashSessionsRef = useRef<CashSession[]>(cashSessions);
   cashSessionsRef.current = cashSessions;
   const quotationsRef = useRef<Quotation[]>(quotations);
@@ -974,6 +1009,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       customerPayments,
       expenses,
       stockMovements,
+      inventorySessions,
       cashSessions,
       quotations,
       invoices,
@@ -996,7 +1032,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     customers, 
     customerPayments, 
     expenses, 
-    stockMovements, 
+    stockMovements,
+    inventorySessions,
     cashSessions, 
     quotations, 
     invoices, 
@@ -1329,6 +1366,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         stockMovementsRef.current
           .filter((sm) => missingIds.has(sm.businessId))
           .forEach((sm) => ops.push({ col: 'stock_movements', id: sm.id, data: sm }));
+        inventorySessionsRef.current
+          .filter((invS) => missingIds.has(invS.businessId))
+          .forEach((invS) => ops.push({ col: 'inventory_sessions', id: invS.id, data: invS }));
         cashSessionsRef.current
           .filter((cs) => missingIds.has(cs.businessId))
           .forEach((cs) => ops.push({ col: 'cash_sessions', id: cs.id, data: cs }));
@@ -1378,6 +1418,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let unsubscribeQuotations: (() => void) | undefined;
     let unsubscribeInvoices: (() => void) | undefined;
     let unsubscribeAvoirs: (() => void) | undefined;
+    let unsubscribeInventorySessions: (() => void) | undefined;
 
     let isDisposed = false;
 
@@ -1644,6 +1685,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }, (err) => handleFirestoreError(err, OperationType.LIST, 'avoirs'));
 
+        // 13. Real-Time Inventory Sessions Listener
+        const invSessionCol = collection(db, 'inventory_sessions');
+        unsubscribeInventorySessions = onSnapshot(invSessionCol, (snapshot) => {
+          const list: InventorySession[] = [];
+          snapshot.forEach(docSnap => {
+            list.push({ id: docSnap.id, ...docSnap.data() } as InventorySession);
+          });
+          setInventorySessions(list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+        }, (err) => handleFirestoreError(err, OperationType.LIST, 'inventory_sessions'));
+
         setLastSyncedAt(new Date());
         setIsSyncing(false);
       } catch (e) {
@@ -1668,6 +1719,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubscribeQuotations?.();
       unsubscribeInvoices?.();
       unsubscribeAvoirs?.();
+      unsubscribeInventorySessions?.();
     };
   }, [isOnline, firebaseAuthUid, processOfflineQueue, reconcileLocalBusinessesToCloud, markBusinessesConfirmedInCloud, mergeRemoteProductsWithLocal, mergeRemoteStockMovementsWithLocal]);
 
@@ -1713,7 +1765,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cashSnap,
         quotSnap,
         invSnap,
-        avSnap
+        avSnap,
+        invSessionSnap
       ] = await Promise.all([
         getDocsFromServer(collection(db, 'businesses')).catch(() => getDocs(collection(db, 'businesses'))),
         getDocs(collection(db, 'products')),
@@ -1727,6 +1780,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         getDocs(collection(db, 'quotations')),
         getDocs(collection(db, 'invoices')),
         getDocs(collection(db, 'avoirs')),
+        getDocs(collection(db, 'inventory_sessions')),
       ]);
 
       if (!bizSnap.empty) {
@@ -1822,6 +1876,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const avList: Avoir[] = [];
         avSnap.forEach(d => avList.push({ id: d.id, ...d.data() } as Avoir));
         setAvoirs(avList.sort((a, b) => new Date(b.dateCreation).getTime() - new Date(a.dateCreation).getTime()));
+      }
+
+      if (!invSessionSnap.empty) {
+        const isList: InventorySession[] = [];
+        invSessionSnap.forEach(d => isList.push({ id: d.id, ...d.data() } as InventorySession));
+        setInventorySessions(isList.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
       }
 
       setCloudSyncError(null);
@@ -2001,6 +2061,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [stockMovements, business.id]
   );
 
+  const scopedInventorySessions = useMemo(() =>
+    inventorySessions
+      .filter(s => s.businessId === business.id)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+    [inventorySessions, business.id]
+  );
+
   const scopedUsers = useMemo(() => 
     allUsers.filter(u => u.businessId === business.id),
     [allUsers, business.id]
@@ -2108,21 +2175,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setNotifications(alerts);
   }, [scopedProducts, scopedCustomers, business.currency]);
 
-  // Cart operations
+  // Cart operations (update cartRef synchronously so compound voice sales + checkout see latest items immediately)
   const addToCart = (product: Product, quantity = 1) => {
-    setCart(prev => {
-      const existing = prev.find(item => item.product.id === product.id);
-      const effectivePrice = product.discountPrice || product.salePrice;
-      if (existing) {
-        return prev.map(item =>
+    const prev = cartRef.current;
+    const existing = prev.find(item => item.product.id === product.id);
+    const effectivePrice = product.discountPrice || product.salePrice;
+    const next = existing
+      ? prev.map(item =>
           item.product.id === product.id
             ? { ...item, quantity: item.quantity + quantity }
             : item
-        );
-      } else {
-        return [...prev, { product, quantity, unitPrice: effectivePrice, discount: 0 }];
-      }
-    });
+        )
+      : [...prev, { product, quantity, unitPrice: effectivePrice, discount: 0 }];
+    cartRef.current = next;
+    setCart(next);
   };
 
   const updateCartQuantity = (productId: string, quantity: number) => {
@@ -2130,23 +2196,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       removeFromCart(productId);
       return;
     }
-    setCart(prev =>
-      prev.map(item =>
-        item.product.id === productId ? { ...item, quantity } : item
-      )
+    const next = cartRef.current.map(item =>
+      item.product.id === productId ? { ...item, quantity } : item
     );
+    cartRef.current = next;
+    setCart(next);
   };
 
   const updateCartItemDiscount = (productId: string, discount: number) => {
-    setCart(prev =>
-      prev.map(item =>
-        item.product.id === productId ? { ...item, discount: Math.max(0, discount) } : item
-      )
+    const next = cartRef.current.map(item =>
+      item.product.id === productId ? { ...item, discount: Math.max(0, discount) } : item
     );
+    cartRef.current = next;
+    setCart(next);
   };
 
   const updateCartItemPriceType = (productId: string, priceType: 'retail' | 'wholesale' | 'semi-wholesale') => {
-    setCart(prev => prev.map(item => {
+    const next = cartRef.current.map(item => {
       if (item.product.id === productId) {
         let newPrice = item.product.salePrice;
         if (priceType === 'wholesale' && item.product.wholesalePrice) {
@@ -2157,14 +2223,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { ...item, priceType, unitPrice: newPrice };
       }
       return item;
-    }));
+    });
+    cartRef.current = next;
+    setCart(next);
   };
 
   const removeFromCart = (productId: string) => {
-    setCart(prev => prev.filter(item => item.product.id !== productId));
+    const next = cartRef.current.filter(item => item.product.id !== productId);
+    cartRef.current = next;
+    setCart(next);
   };
 
   const clearCart = () => {
+    cartRef.current = [];
     setCart([]);
   };
 
@@ -2188,23 +2259,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     amountTendered?: number,
     changeReturned?: number
   ): Promise<Sale> => {
-    if (cart.length === 0) {
+    if (isCompletingSaleRef.current) {
+      throw new Error('Validation de vente déjà en cours...');
+    }
+    const activeCart = cartRef.current;
+    if (activeCart.length === 0) {
       throw new Error('Le panier est vide');
     }
 
-    const saleItems = cart.map(item => {
-      const itemSubtotal = (item.unitPrice * item.quantity) - (item.discount || 0);
-      const itemCost = item.product.purchasePrice * item.quantity;
-      return {
-        productId: item.product.id,
-        productName: item.product.name,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        purchasePrice: item.product.purchasePrice,
-        subtotal: itemSubtotal,
-        totalCost: itemCost,
-      };
-    });
+    isCompletingSaleRef.current = true;
+    try {
+      const saleItems = activeCart.map(item => {
+        const itemSubtotal = (item.unitPrice * item.quantity) - (item.discount || 0);
+        const itemCost = item.product.purchasePrice * item.quantity;
+        return {
+          productId: item.product.id,
+          productName: item.product.name,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          purchasePrice: item.product.purchasePrice,
+          subtotal: itemSubtotal,
+          totalCost: itemCost,
+        };
+      });
 
     const subtotal = saleItems.reduce((acc, curr) => acc + curr.subtotal, 0);
     // Loyalty discount: 1 point = 100 FCFA discount (or 1:1 depending on points rule)
@@ -2313,8 +2390,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAvoirs(prev => [generatedAvoir!, ...prev]);
     }
 
-    // 1. Decrement products stock & record stock movements
-    const updatedProducts = [...products];
+    // 1. Decrement products stock & record stock movements using fresh productsRef.current
+    const updatedProducts = [...productsRef.current];
     const newMovements: StockMovement[] = [];
 
     saleItems.forEach(item => {
@@ -2450,7 +2527,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await Promise.allSettled(syncTasks);
     })().catch(err => console.warn('[Fast Sale Sync Notice]:', err));
 
-    return newSale;
+      return newSale;
+    } finally {
+      isCompletingSaleRef.current = false;
+    }
   };
 
   // Complete a 1-click Express Direct Sale for a popular product without disturbing existing cart
@@ -2963,6 +3043,285 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     await Promise.all(syncTasks);
+  };
+
+  // Inventory Sessions (Real vs Virtual stock audits)
+  const createInventorySession = async (params: {
+    title: string;
+    scope: InventoryScope;
+    categoryFilter?: string;
+    notes?: string;
+  }): Promise<InventorySession> => {
+    const activeBizProducts = productsRef.current.filter(
+      p => p.businessId === business.id && !p.archived
+    );
+
+    const matchedProducts = activeBizProducts.filter(p => {
+      if (params.scope === 'category' && params.categoryFilter) {
+        return p.category === params.categoryFilter;
+      }
+      if (params.scope === 'popular') {
+        return !!p.isPopular;
+      }
+      if (params.scope === 'low') {
+        return p.currentStock <= p.alertThreshold;
+      }
+      return true;
+    });
+
+    if (matchedProducts.length === 0) {
+      throw new Error('Aucun article actif ne correspond au périmètre sélectionné.');
+    }
+
+    const items: InventoryItemCount[] = matchedProducts
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+      .map(p => ({
+        productId: p.id,
+        productName: p.name,
+        sku: p.sku,
+        barcode: p.barcode,
+        category: p.category,
+        unit: p.unit,
+        purchasePrice: p.purchasePrice || 0,
+        virtualStock: p.currentStock,
+        realStock: null,
+        discrepancy: null,
+        discrepancyValue: null,
+      }));
+
+    const now = new Date();
+    const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    const sameDayCount = inventorySessionsRef.current.filter(
+      s => s.businessId === business.id && s.reference.startsWith(`INV-${datePart}`)
+    ).length;
+    const reference = `INV-${datePart}-${String(sameDayCount + 1).padStart(2, '0')}`;
+    const summary = computeInventorySummary(items);
+    const nowIso = now.toISOString();
+
+    const newSession: InventorySession = {
+      id: `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      businessId: business.id,
+      reference,
+      title: params.title.trim() || `Inventaire du ${now.toLocaleDateString('fr-FR')}`,
+      scope: params.scope,
+      categoryFilter: params.scope === 'category' ? params.categoryFilter : undefined,
+      status: 'in_progress',
+      items,
+      ...summary,
+      notes: params.notes?.trim() || undefined,
+      createdBy: currentUser.id,
+      createdByName: currentUser.name,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const nextSessions = [newSession, ...inventorySessionsRef.current];
+    inventorySessionsRef.current = nextSessions;
+    setInventorySessions(nextSessions);
+
+    await syncMutation('inventory_sessions', newSession.id, 'set', newSession, `Création inventaire ${newSession.reference}`);
+    return newSession;
+  };
+
+  const saveInventorySessionDraft = async (
+    sessionId: string,
+    items: InventoryItemCount[],
+    notes?: string
+  ): Promise<void> => {
+    const existing = inventorySessionsRef.current.find(s => s.id === sessionId);
+    if (!existing || existing.status !== 'in_progress') return;
+
+    const normalizedItems: InventoryItemCount[] = items.map(item => {
+      const hasCount = item.realStock !== null && item.realStock !== undefined && !Number.isNaN(item.realStock);
+      const disc = hasCount ? Number(item.realStock) - Number(item.virtualStock) : null;
+      return {
+        ...item,
+        realStock: hasCount ? Number(item.realStock) : null,
+        discrepancy: disc,
+        discrepancyValue: disc !== null ? disc * Number(item.purchasePrice || 0) : null,
+      };
+    });
+
+    const summary = computeInventorySummary(normalizedItems);
+    const updatedSession: InventorySession = {
+      ...existing,
+      items: normalizedItems,
+      ...summary,
+      notes: notes !== undefined ? (notes.trim() || undefined) : existing.notes,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const nextSessions = inventorySessionsRef.current.map(s =>
+      s.id === sessionId ? updatedSession : s
+    );
+    inventorySessionsRef.current = nextSessions;
+    setInventorySessions(nextSessions);
+
+    await syncMutation('inventory_sessions', sessionId, 'set', updatedSession, `Brouillon inventaire ${existing.reference}`);
+  };
+
+  const validateInventorySession = async (
+    sessionId: string,
+    items: InventoryItemCount[],
+    options: {
+      applyToStock: boolean;
+      recordShortageAsExpense?: boolean;
+      notes?: string;
+    }
+  ): Promise<InventorySession> => {
+    if (validatingInventoryRef.current) {
+      throw new Error('Validation déjà en cours...');
+    }
+    validatingInventoryRef.current = true;
+
+    try {
+      const existing = inventorySessionsRef.current.find(s => s.id === sessionId);
+      if (!existing) throw new Error('Session d’inventaire introuvable.');
+      if (existing.status !== 'in_progress') {
+        throw new Error('Cet inventaire a déjà été clôturé.');
+      }
+
+      const nowIso = new Date().toISOString();
+      const normalizedItems: InventoryItemCount[] = items.map(item => {
+        const hasCount = item.realStock !== null && item.realStock !== undefined && !Number.isNaN(item.realStock);
+        const disc = hasCount ? Number(item.realStock) - Number(item.virtualStock) : null;
+        return {
+          ...item,
+          realStock: hasCount ? Math.max(0, Number(item.realStock)) : null,
+          discrepancy: disc,
+          discrepancyValue: disc !== null ? disc * Number(item.purchasePrice || 0) : null,
+        };
+      });
+
+      const summary = computeInventorySummary(normalizedItems);
+      if (summary.countedItems === 0) {
+        throw new Error('Veuillez compter au moins un article avant de valider l’inventaire.');
+      }
+
+      const validatedSession: InventorySession = {
+        ...existing,
+        items: normalizedItems,
+        ...summary,
+        status: 'validated',
+        adjustStockApplied: options.applyToStock,
+        shortageExpenseRecorded: Boolean(options.recordShortageAsExpense && summary.totalShortageValue > 0),
+        notes: options.notes !== undefined ? (options.notes.trim() || undefined) : existing.notes,
+        updatedAt: nowIso,
+        validatedBy: currentUser.id,
+        validatedByName: currentUser.name,
+        validatedAt: nowIso,
+      };
+
+      const syncTasks: Promise<void>[] = [];
+
+      // Apply stock adjustments atomically in a single batch if requested
+      if (options.applyToStock) {
+        const prodUpdatesMap = new Map<string, number>();
+        const newMovements: StockMovement[] = [];
+
+        for (const item of normalizedItems) {
+          if (item.realStock === null || item.realStock === undefined) continue;
+          const liveProd = productsRef.current.find(p => p.id === item.productId);
+          if (!liveProd) continue;
+          const targetStock = Math.max(0, Number(item.realStock));
+          if (targetStock === liveProd.currentStock) continue;
+
+          prodUpdatesMap.set(liveProd.id, targetStock);
+          const movId = `mov_${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${newMovements.length}`;
+          newMovements.push({
+            id: movId,
+            businessId: business.id,
+            productId: liveProd.id,
+            productName: liveProd.name,
+            type: 'inventory_adjustment',
+            quantity: targetStock - liveProd.currentStock,
+            previousStock: liveProd.currentStock,
+            newStock: targetStock,
+            reason: `${existing.reference} — ${item.reason || 'Ajustement inventaire physique'}`,
+            userId: currentUser.id,
+            userName: currentUser.name,
+            createdAt: nowIso,
+          });
+        }
+
+        if (prodUpdatesMap.size > 0) {
+          const nextProducts = productsRef.current.map(p =>
+            prodUpdatesMap.has(p.id) ? { ...p, currentStock: prodUpdatesMap.get(p.id)! } : p
+          );
+          productsRef.current = nextProducts;
+          setProducts(nextProducts);
+
+          prodUpdatesMap.forEach((nextStock, prodId) => {
+            syncTasks.push(
+              syncMutation('products', prodId, 'update', { currentStock: nextStock }, `Ajustement inventaire ${existing.reference}`)
+            );
+          });
+        }
+
+        if (newMovements.length > 0) {
+          const nextMovements = [...newMovements, ...stockMovementsRef.current];
+          stockMovementsRef.current = nextMovements;
+          setStockMovements(nextMovements);
+
+          newMovements.forEach(mov => {
+            syncTasks.push(
+              syncMutation('stock_movements', mov.id, 'set', mov, `Inventaire ${existing.reference} — ${mov.productName}`)
+            );
+          });
+        }
+      }
+
+      if (options.recordShortageAsExpense && summary.netDiscrepancyValue < 0) {
+        const netLoss = Math.abs(summary.netDiscrepancyValue);
+        syncTasks.push(
+          addExpense({
+            category: 'other',
+            customCategory: 'Écart d’inventaire (Manquant net)',
+            amount: netLoss,
+            paymentMethod: 'cash',
+            beneficiary: `Inventaire ${existing.reference}`,
+            notes: `Manquants : ${summary.totalShortageUnits} u. (-${summary.totalShortageValue.toLocaleString('fr-FR')} ${business.currency}), Excédents : ${summary.totalSurplusUnits} u. (+${summary.totalSurplusValue.toLocaleString('fr-FR')} ${business.currency}). Validé par ${currentUser.name}`,
+          }).then(() => undefined).catch(e => {
+            console.warn('Auto expense error on inventory validation:', e);
+          })
+        );
+      }
+
+      const nextSessions = inventorySessionsRef.current.map(s =>
+        s.id === sessionId ? validatedSession : s
+      );
+      inventorySessionsRef.current = nextSessions;
+      setInventorySessions(nextSessions);
+
+      syncTasks.push(
+        syncMutation('inventory_sessions', sessionId, 'set', validatedSession, `Validation inventaire ${existing.reference}`)
+      );
+
+      await Promise.all(syncTasks);
+      return validatedSession;
+    } finally {
+      validatingInventoryRef.current = false;
+    }
+  };
+
+  const cancelInventorySession = async (sessionId: string, notes?: string): Promise<void> => {
+    const existing = inventorySessionsRef.current.find(s => s.id === sessionId);
+    if (!existing || existing.status !== 'in_progress') return;
+
+    const cancelledSession: InventorySession = {
+      ...existing,
+      status: 'cancelled',
+      notes: notes !== undefined ? (notes.trim() || undefined) : existing.notes,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const nextSessions = inventorySessionsRef.current.map(s =>
+      s.id === sessionId ? cancelledSession : s
+    );
+    inventorySessionsRef.current = nextSessions;
+    setInventorySessions(nextSessions);
+
+    await syncMutation('inventory_sessions', sessionId, 'set', cancelledSession, `Annulation inventaire ${existing.reference}`);
   };
 
   // Customer Management
@@ -3623,6 +3982,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         customerPayments: scopedCustomerPayments,
         expenses: scopedExpenses,
         stockMovements: scopedStockMovements,
+        inventorySessions: scopedInventorySessions,
+        createInventorySession,
+        saveInventorySessionDraft,
+        validateInventorySession,
+        cancelInventorySession,
         cashSessions: scopedCashSessions,
         activeCashSession,
         openCashSession,

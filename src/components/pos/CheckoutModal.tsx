@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Customer, PaymentMethod, Sale } from '../../types';
 import { broadcastCustomerDisplay } from '../../lib/customerDisplayService';
@@ -24,6 +24,8 @@ interface CheckoutModalProps {
   subtotal: number;
   discount: number;
   selectedCustomerId?: string;
+  initialPaymentMethod?: PaymentMethod;
+  initialReceivedAmount?: number;
   onSuccess: (sale: Sale, receivedAmount?: number, changeToReturn?: number, shouldPrint?: boolean) => void;
   onClose: () => void;
 }
@@ -33,16 +35,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   subtotal,
   discount,
   selectedCustomerId,
+  initialPaymentMethod,
+  initialReceivedAmount,
   onSuccess,
   onClose,
 }) => {
   const { business, customers, addCustomer, completeSale, avoirs, getAvoirByNumero } = useApp();
 
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(initialPaymentMethod || 'cash');
   const [customerId, setCustomerId] = useState<string>(selectedCustomerId || '');
-  const [receivedAmount, setReceivedAmount] = useState<number>(totalAmount);
+  const [receivedAmount, setReceivedAmount] = useState<number>(
+    initialReceivedAmount !== undefined && initialReceivedAmount > 0 ? initialReceivedAmount : totalAmount
+  );
   const [notes, setNotes] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Preference for auto printing receipt
@@ -151,6 +158,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   };
 
   const handleValidate = async (forcePrint?: boolean) => {
+    if (isSubmittingRef.current || isSubmitting) return;
     setErrorMessage(null);
 
     // Validation for cash sale
@@ -197,6 +205,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       }
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       const splitDetails = paymentMethod === 'split' ? {
@@ -286,6 +295,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       );
     } catch (err: any) {
       setErrorMessage(err.message || 'Erreur lors de la validation de la vente');
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };

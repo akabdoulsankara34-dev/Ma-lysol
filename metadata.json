@@ -1,6 +1,6 @@
 {
   "name": "BizPilot Burkina",
   "description": "SaaS de gestion des ventes, stocks, crédits clients, dépenses et trésorerie pour PME burkinabè",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -113,6 +113,17 @@ export function generateReceiptHtml(
       margin: 8px 0;
     }
 
+    .store-logo {
+      max-width: ${is58mm ? '36mm' : '48mm'};
+      max-height: 22mm;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      display: block;
+      margin: 0 auto 5px auto;
+      filter: grayscale(100%) contrast(1.15);
+    }
+
     .store-name {
       font-size: ${is58mm ? '16px' : '18px'};
       font-weight: 900;
@@ -220,6 +231,7 @@ export function generateReceiptHtml(
 
   <!-- Store Header -->
   <div class="text-center">
+    ${isSafeLogoUrl(business.logoUrl) ? `<img class="store-logo" src="${escapeHtml(business.logoUrl!)}" alt="${escapeHtml(business.name)}" />` : ''}
     <div class="store-name uppercase">${escapeHtml(business.name)}</div>
     ${business.city ? `<div class="store-info">${escapeHtml(business.city)}</div>` : ''}
     ${business.phone ? `<div class="store-info font-bold">Tél : ${escapeHtml(business.phone)}</div>` : ''}
@@ -331,7 +343,6 @@ export function generateReceiptHtml(
   <!-- Receipt Footer -->
   <div class="footer">
     <p style="margin: 3px 0; font-weight: 700;">${escapeHtml(business.receiptFooter || 'Merci pour votre achat et à très bientôt !')}</p>
-    <p style="font-size: 9px; font-weight: 800; color: #000000; margin-top: 6px; letter-spacing: 0.5px;">BIZPILOT BURKINA • GESTION DE CAISSE</p>
   </div>
 
   <!-- Cash drawer kick signal trigger for standalone tabs / print events -->
@@ -340,6 +351,10 @@ export function generateReceiptHtml(
       var triggered = false;
       function notifyPrintTrigger() {
         if (triggered) return;
+        // Skip broadcasting when rendered inside a hidden iframe created by printReceipt()
+        try {
+          if (window.self !== window.top && !window.opener) return;
+        } catch (e) {}
         triggered = true;
         try {
           // Broadcast to parent BizPilot window via localStorage to kick RJ11 cash drawer
@@ -378,6 +393,16 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#039;');
 }
 
+function isSafeLogoUrl(url?: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  return (
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) ||
+    /^https?:\/\//i.test(trimmed)
+  );
+}
+
 /**
  * Universal, rock-solid receipt printing:
  * 1. Tries hidden iframe print (isolated from parent DOM & transforms).
@@ -389,7 +414,7 @@ export async function printReceipt(
   business: Business,
   options: PrintReceiptOptions = {}
 ): Promise<{ success: boolean; fallbackType?: 'iframe' | 'portal' | 'popup_needed'; blobUrl?: string; message?: string; drawerKicked?: boolean }> {
-  // Option kickDrawer (default: true) triggers the cash drawer kick via RJ11 / USB / Bluetooth
+  // Option kickDrawer (default: true) triggers the cash drawer kick via RJ11 / USB / Bluetooth respecting user settings
   const shouldKickDrawer = options.kickDrawer !== false;
   let drawerKicked = false;
 
@@ -400,9 +425,8 @@ export async function printReceipt(
         paymentMethod: sale.paymentMethod,
         saleId: sale.id,
         operatorName: sale.sellerName,
-        force: true
       });
-      drawerKicked = kickRes.opened;
+      drawerKicked = kickRes.hardwareKicked;
     } catch (err) {
       console.warn('Cash drawer kick on printReceipt notice:', err);
     }
@@ -651,6 +675,16 @@ export function generateAvoirHtml(
       margin: 8px 0;
     }
 
+    .store-logo {
+      max-width: ${is58mm ? '36mm' : '48mm'};
+      max-height: 22mm;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      display: block;
+      margin: 0 auto 4px auto;
+      filter: grayscale(100%) contrast(1.15);
+    }
     .store-name {
       font-size: ${is58mm ? '16px' : '18px'};
       font-weight: 900;
@@ -763,6 +797,7 @@ export function generateAvoirHtml(
 
   <!-- Store Header -->
   <div class="text-center">
+    ${isSafeLogoUrl(business.logoUrl) ? `<img class="store-logo" src="${escapeHtml(business.logoUrl!)}" alt="${escapeHtml(business.name)}" />` : ''}
     <div class="store-name uppercase">${escapeHtml(business.name)}</div>
     ${business.city ? `<div class="store-info">${escapeHtml(business.city)}</div>` : ''}
     ${business.phone ? `<div class="store-info font-bold">Tél : ${escapeHtml(business.phone)}</div>` : ''}
@@ -829,10 +864,6 @@ export function generateAvoirHtml(
   </div>
 
   <div class="divider-double"></div>
-
-  <div class="text-center" style="font-size: 9px; font-weight: 700; margin-top: 6px;">
-    BIZPILOT BURKINA • MODULE AVOIRS & CAISSE
-  </div>
 </body>
 </html>`;
 }

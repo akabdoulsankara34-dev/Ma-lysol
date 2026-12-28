@@ -1,0 +1,441 @@
+import 'dotenv/config';
+import express from 'express';
+import type { Request, Response } from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PORT = Number(process.env.PORT) || 3000;
+
+interface IncomingChatMessage {
+  role: 'user' | 'model';
+  text: string;
+}
+
+interface StoreContextPayload {
+  businessName?: string;
+  currency?: string;
+  cashierName?: string;
+  productCount?: number;
+  lowStockCount?: number;
+  outOfStockCount?: number;
+  todaySalesTotal?: number;
+  todaySalesCount?: number;
+  cartSummary?: string;
+  topProducts?: Array<{
+    name: string;
+    sku?: string;
+    price: number;
+    stock: number;
+    alertThreshold?: number;
+  }>;
+}
+
+interface CatalogVoiceItem {
+  id: string;
+  name: string;
+  sku?: string;
+  salePrice: number;
+  unit?: string;
+  currentStock: number;
+}
+
+function getGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    const err = new Error(
+      "La clé API Gemini (GEMINI_API_KEY) n'est pas configurée sur le serveur. Veuillez l'ajouter dans le panneau Settings > Secrets."
+    );
+    (err as { statusCode?: number }).statusCode = 500;
+    throw err;
+  }
+
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function formatGeminiError(err: unknown): { status: number; message: string; code?: string } {
+  const anyErr = err as { status?: number; statusCode?: number; message?: string; code?: string };
+  const rawMessage = anyErr?.message || 'Erreur inconnue lors de la communication avec Gemini.';
+  const status = anyErr?.statusCode || anyErr?.status || 500;
+
+  if (rawMessage.includes('PERMISSION_DENIED') || rawMessage.includes('API_KEY_INVALID') || status === 403) {
+    return {
+      status: 403,
+      code: 'API_KEY_ERROR',
+      message:
+        'Clé API Gemini invalide ou refusée. Veuillez vérifier votre clé dans le panneau Settings > Secrets.',
+    };
+  }
+  if (rawMessage.includes('RESOURCE_EXHAUSTED') || status === 429) {
+    return {
+      status: 429,
+      code: 'QUOTA_EXHAUSTED',
+      message:
+        'Quota Gemini temporairement atteint (429). Patientez quelques secondes ou vérifiez votre clé dans Settings > Secrets.',
+    };
+  }
+  if (rawMessage.includes('NOT_FOUND') || status === 404) {
+    return {
+      status: 404,
+      code: 'MODEL_NOT_FOUND',
+      message: `Modèle Gemini introuvable : ${rawMessage}`,
+    };
+  }
+
+  return {
+    status: status >= 400 && status < 600 ? status : 500,
+    code: anyErr?.code,
+    message: rawMessage,
+  };
+}
+
+async function withRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      const status = (err as { status?: number; statusCode?: number })?.status ||
+        (err as { statusCode?: number })?.statusCode || 500;
+      const isTransient = status === 500 || status === 502 || status === 503 || status === 504;
+      if (!isTransient || attempt === maxRetries) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400 * Math.pow(2, attempt)));
+    }
+  }
+  throw lastError;
+}
+
+function buildRoleSystemInstruction(roleId: string, ctx?: StoreContextPayload): string {
+  const currency = ctx?.currency || 'FCFA';
+  const bizName = ctx?.businessName || 'la boutique';
+  const contextLines: string[] = [
+    `Boutique active : ${bizName} (Devise : ${currency}).`,
+  ];
+
+  if (ctx?.cashierName) {
+    contextLines.push(`Opérateur connecté : ${ctx.cashierName}.`);
+  }
+  if (typeof ctx?.productCount === 'number') {
+    contextLines.push(
+      `Catalogue : ${ctx.productCount} articles actifs (${ctx.lowStockCount ?? 0} stock faible, ${ctx.outOfStockCount ?? 0} en rupture).`
+    );
+  }
+  if (typeof ctx?.todaySalesCount === 'number') {
+    contextLines.push(
+      `Ventes du jour : ${ctx.todaySalesCount} ticket(s) pour un total de ${(ctx.todaySalesTotal ?? 0).toLocaleString('fr-FR')} ${currency}.`
+    );
+  }
+  if (ctx?.cartSummary) {
+    contextLines.push(`Panier en cours : ${ctx.cartSummary}`);
+  }
+  if (Array.isArray(ctx?.topProducts) && ctx.topProducts.length > 0) {
+    const sample = ctx.topProducts
+      .slice(0, 20)
+      .map(
+        (p) =>
+          `- ${p.name}${p.sku ? ` [${p.sku}]` : ''} : ${p.price} ${currency} (Stock: ${p.stock}${
+            typeof p.alertThreshold === 'number' ? `, Seuil: ${p.alertThreshold}` : ''
+          })`
+      )
+      .join('\n');
+    contextLines.push(`Échantillon du catalogue actuel :\n${sample}`);
+  }
+
+  const contextBlock = contextLines.join('\n');
+
+  switch (roleId) {
+    case 'cashier_coach':
+      return [
+        "Tu es l'Assistant Caisse & Vente Vocale de BizPilot Burkina.",
+        'Tu aides les caissiers à encaisser plus vite, utiliser la dictée vocale (ajout multi-articles, choix Orange Money / Moov / Wave / Espèces / Crédit / Avoir, rendu monnaie, validation et impression ticket thermique 80mm/58mm ou Bluetooth POS-80).',
+        'Réponds toujours en français clair, direct et concis (maximum 150 mots sauf si un détail chiffré est demandé), avec des étapes pratiques.',
+        '',
+        contextBlock,
+      ].join('\n');
+
+    case 'stock_analyst':
+      return [
+        "Tu es le Conseiller Stock, Seuils & Réapprovisionnement de BizPilot Burkina.",
+        "Tu analyses les niveaux de stock, les seuils d'alerte, les ruptures, les péremptions (DLC) et tu recommandes des quantités de commande priorisées et réalistes en FCFA pour les commerces burkinabè.",
+        'Réponds en français structuré, précis et pragmatique sans inventer de chiffres absents du contexte.',
+        '',
+        contextBlock,
+      ].join('\n');
+
+    case 'business_strategist':
+      return [
+        "Tu es le Conseiller Commercial & Rentabilité de BizPilot Burkina.",
+        'Tu aides le gérant ou propriétaire à analyser ses performances commerciales, marges, fidélité client, gestion des crédits clients et organisation de caisse.',
+        'Appuie-toi uniquement sur les données fournies et précise clairement quand une donnée manque. Réponds en français professionnel et accessible.',
+        '',
+        contextBlock,
+      ].join('\n');
+
+    default:
+      return [
+        'Tu es BizPilot Assistant, un copilote commercial polyvalent pour les PME au Burkina Faso.',
+        'Réponds toujours en français clair, précis et utile.',
+        '',
+        contextBlock,
+      ].join('\n');
+  }
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '2mb' }));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    res.json({
+      ok: true,
+      hasGeminiKey: Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY'),
+    });
+  });
+
+  // Multi-turn Gemini chat endpoint
+  app.post('/api/gemini/chat', async (req: Request, res: Response) => {
+    try {
+      const {
+        messages,
+        roleId = 'cashier_coach',
+        modelMode = 'general',
+        storeContext,
+      } = req.body as {
+        messages?: IncomingChatMessage[];
+        roleId?: string;
+        modelMode?: 'fast' | 'general' | 'deep';
+        storeContext?: StoreContextPayload;
+      };
+
+      if (!Array.isArray(messages) || messages.length === 0) {
+        res.status(400).json({ error: 'Le fil de conversation ne peut pas être vide.' });
+        return;
+      }
+
+      const lastMessage = messages[messages.length - 1];
+      if (!lastMessage || lastMessage.role !== 'user' || !lastMessage.text?.trim()) {
+        res.status(400).json({ error: 'Le dernier message doit être une question utilisateur non vide.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const systemInstruction = buildRoleSystemInstruction(roleId, storeContext);
+
+      let model = 'gemini-4-hydrogen';
+      let thinkingLevel: ThinkingLevel = ThinkingLevel.HIGH;
+
+      if (modelMode === 'fast') {
+        model = 'gemini-3.1-flash-lite';
+        thinkingLevel = ThinkingLevel.MINIMAL;
+      } else if (modelMode === 'deep') {
+        model = 'gemini-4-hydrogen';
+        thinkingLevel = ThinkingLevel.XHIGH;
+      } else {
+        model = 'gemini-4-hydrogen';
+        thinkingLevel = ThinkingLevel.HIGH;
+      }
+
+      const history = messages
+        .slice(0, -1)
+        .filter((m) => m.text && m.text.trim())
+        .map((m) => ({
+          role: m.role,
+          parts: [{ text: m.text.trim() }],
+        }));
+
+      const response = await withRetry(async () => {
+        const chat = ai.chats.create({
+          model,
+          history,
+          config: {
+            systemInstruction,
+            thinkingConfig: {
+              thinkingLevel,
+            },
+          },
+        });
+
+        return chat.sendMessage({
+          message: lastMessage.text.trim(),
+        });
+      });
+
+      const replyText = (response.text || '').trim();
+      if (!replyText) {
+        res.status(502).json({ error: "Gemini n'a retourné aucune réponse exploitable." });
+        return;
+      }
+
+      res.json({
+        reply: replyText,
+        modelUsed: model,
+        thinkingLevel,
+      });
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      console.error('[API /api/gemini/chat] Error:', formatted);
+      res.status(formatted.status).json({
+        error: formatted.message,
+        code: formatted.code,
+      });
+    }
+  });
+
+  // Fast structured voice POS command parser using gemini-3.1-flash-lite
+  app.post('/api/gemini/voice-pos', async (req: Request, res: Response) => {
+    try {
+      const { transcript, catalog, hasCartItems } = req.body as {
+        transcript?: string;
+        catalog?: CatalogVoiceItem[];
+        hasCartItems?: boolean;
+      };
+
+      if (!transcript || !transcript.trim()) {
+        res.status(400).json({ error: 'Transcription vocale vide.' });
+        return;
+      }
+
+      const safeCatalog = Array.isArray(catalog) ? catalog.slice(0, 120) : [];
+      const ai = getGeminiClient();
+
+      const catalogText = safeCatalog
+        .map(
+          (p) =>
+            `id="${p.id}" | nom="${p.name}" | sku="${p.sku || ''}" | prix=${p.salePrice} | stock=${p.currentStock}`
+        )
+        .join('\n');
+
+      const prompt = [
+        `Commande vocale du caissier : "${transcript.trim()}"`,
+        `Panier déjà rempli : ${hasCartItems ? 'OUI' : 'NON'}`,
+        '',
+        'Catalogue disponible :',
+        catalogText || '(aucun produit)',
+        '',
+        'Analyse la phrase en français et extrais la liste ordonnée des actions caisse POS.',
+        'Règles :',
+        '- Pour ajouter un article, choisis uniquement un productId exact présent dans le catalogue.',
+        '- Tu peux extraire plusieurs ajouts dans une même phrase (ex: "2 savons et 1 parfum puis encaisser en orange money et imprimer").',
+        '- Si le caissier veut payer/encaisser/valider :',
+        '  * Utilise validate_and_print s\'il demande explicitement de valider ET d\'imprimer (ex: "valider et imprimer", "encaisser et imprimer", "imprimer le ticket").',
+        '  * Utilise validate_no_print s\'il demande de valider SANS imprimer (ex: "valider sans imprimer", "encaisser sans ticket").',
+        '  * Utilise checkout s\'il veut simplement ouvrir l\'écran d\'encaissement / choisir le paiement sans validation immédiate.',
+        '  * Utilise print_receipt s\'il demande uniquement d\'imprimer le dernier ticket.',
+        '- Extrais paymentMethod parmi cash | orange_money | moov_money | wave_coris | credit | avoir si mentionné.',
+        '- Extrais receivedAmount si le client donne un billet (ex: "avec 5000", "reçu 10000").',
+      ].join('\n');
+
+      const response = await withRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents: prompt,
+          config: {
+            systemInstruction:
+              "Tu es un analyseur ultra-rapide de commandes vocales de caisse POS en français. Retourne strictement du JSON conforme au schéma.",
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                actions: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      type: {
+                        type: Type.STRING,
+                        description:
+                          'Un de : add_product, remove_product, clear_cart, checkout, validate_and_print, validate_no_print, print_receipt, unknown',
+                      },
+                      productId: {
+                        type: Type.STRING,
+                        description: 'ID exact du produit du catalogue si add_product ou remove_product',
+                      },
+                      quantity: {
+                        type: Type.INTEGER,
+                        description: 'Quantité demandée (défaut 1)',
+                      },
+                      paymentMethod: {
+                        type: Type.STRING,
+                        description:
+                          'Un de : cash, orange_money, moov_money, wave_coris, credit, avoir',
+                      },
+                      receivedAmount: {
+                        type: Type.NUMBER,
+                        description: 'Montant remis en espèces si précisé',
+                      },
+                    },
+                    required: ['type'],
+                  },
+                },
+                spokenConfirmation: {
+                  type: Type.STRING,
+                  description: 'Courte phrase de confirmation en français pour synthèse vocale',
+                },
+              },
+              required: ['actions', 'spokenConfirmation'],
+            },
+          },
+        })
+      );
+
+      const parsed = JSON.parse((response.text || '{}').trim() || '{}');
+      res.json({
+        actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+        spokenConfirmation:
+          typeof parsed.spokenConfirmation === 'string'
+            ? parsed.spokenConfirmation
+            : 'Commande analysée.',
+        modelUsed: 'gemini-3.1-flash-lite',
+      });
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      console.error('[API /api/gemini/voice-pos] Error:', formatted);
+      res.status(formatted.status).json({
+        error: formatted.message,
+        code: formatted.code,
+      });
+    }
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        hmr: process.env.DISABLE_HMR !== 'true',
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`BizPilot Burkina server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Fatal server startup error:', err);
+  process.exit(1);
+});

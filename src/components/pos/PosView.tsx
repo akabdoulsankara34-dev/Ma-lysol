@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Product, Sale, PaymentMethod } from '../../types';
 import { CheckoutModal } from './CheckoutModal';
@@ -101,13 +101,36 @@ export const PosView: React.FC = () => {
     timestamp: number;
     saleToView?: Sale;
   } | null>(null);
+  const scanToastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showScanFeedback = useCallback(
+    (
+      toast: {
+        type: 'success' | 'warning' | 'error' | 'avoir';
+        title: string;
+        subtitle?: string;
+        saleToView?: Sale;
+      },
+      durationMs = 4000
+    ) => {
+      if (scanToastTimeoutRef.current) clearTimeout(scanToastTimeoutRef.current);
+      setScanToast({ ...toast, timestamp: Date.now() });
+      scanToastTimeoutRef.current = setTimeout(() => setScanToast(null), durationMs);
+    },
+    []
+  );
   const [lastCompletedSale, setLastCompletedSale] = useState<Sale | null>(null);
+  const [lastPrintableSale, setLastPrintableSale] = useState<Sale | null>(null);
+  const [checkoutInitialOptions, setCheckoutInitialOptions] = useState<{
+    paymentMethod?: PaymentMethod;
+    receivedAmount?: number;
+  } | null>(null);
   const [showRecentSalesModal, setShowRecentSalesModal] = useState(false);
   const [showDisplayGuideModal, setShowDisplayGuideModal] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [viewReceiptFromHistory, setViewReceiptFromHistory] = useState<Sale | null>(null);
   const [saleToCancel, setSaleToCancel] = useState<Sale | null>(null);
   const [isQuickCheckingOut, setIsQuickCheckingOut] = useState(false);
+  const isQuickCheckingOutRef = useRef(false);
   const [showCashDrawerModal, setShowCashDrawerModal] = useState(false);
   const [drawerToast, setDrawerToast] = useState<{ reason: string; timestamp: number; hardwareKicked: boolean } | null>(null);
   const [showVoiceModal, setShowVoiceModal] = useState(false);
@@ -264,6 +287,7 @@ export const PosView: React.FC = () => {
 
   const handleSaleSuccess = (sale: Sale, tenderReceived?: number, tenderChange?: number, shouldPrint: boolean = true) => {
     setShowCheckoutModal(false);
+    setCheckoutInitialOptions(null);
     setOverallDiscount(0);
     const enrichedSale: Sale = {
       ...sale,
@@ -271,17 +295,21 @@ export const PosView: React.FC = () => {
       changeReturned: sale.changeReturned !== undefined ? sale.changeReturned : tenderChange,
     };
 
+    setLastPrintableSale(enrichedSale);
+
     if (shouldPrint) {
       setLastCompletedSale(enrichedSale);
     } else {
       setLastCompletedSale(null);
-      setScanToast({
-        type: 'success',
-        title: `✅ Vente validée sans impression • N° ${sale.receiptNumber}`,
-        subtitle: `${sale.total.toLocaleString('fr-FR')} ${business.currency} encaissé (${sale.paymentMethod === 'cash' ? 'Espèces' : sale.paymentMethod}) • Stock déchargé`,
-        timestamp: Date.now(),
-        saleToView: enrichedSale,
-      });
+      showScanFeedback(
+        {
+          type: 'success',
+          title: `Vente validée sans impression • N° ${sale.receiptNumber}`,
+          subtitle: `${sale.total.toLocaleString('fr-FR')} ${business.currency} encaissé (${sale.paymentMethod === 'cash' ? 'Espèces' : sale.paymentMethod}) • Stock déchargé`,
+          saleToView: enrichedSale,
+        },
+        6000
+      );
     }
 
     setMobilePosTab('catalog');
@@ -327,7 +355,8 @@ export const PosView: React.FC = () => {
   };
 
   const handleQuickCashSale = async () => {
-    if (cart.length === 0 || isQuickCheckingOut) return;
+    if (cart.length === 0 || isQuickCheckingOutRef.current || isQuickCheckingOut) return;
+    isQuickCheckingOutRef.current = true;
     setIsQuickCheckingOut(true);
     try {
       const sale = await completeSale(
@@ -357,8 +386,57 @@ export const PosView: React.FC = () => {
     } catch (err: any) {
       console.error('Quick cash sale error:', err);
     } finally {
+      isQuickCheckingOutRef.current = false;
       setIsQuickCheckingOut(false);
     }
+  };
+
+  const handleVoiceDirectValidate = async (options: {
+    paymentMethod: PaymentMethod;
+    receivedAmount?: number;
+    shouldPrint: boolean;
+  }) => {
+    // Credit or avoir requires identifying customer or entering voucher code in CheckoutModal
+    if (options.paymentMethod === 'credit' || options.paymentMethod === 'avoir') {
+      setShowVoiceModal(false);
+      setCheckoutInitialOptions({
+        paymentMethod: options.paymentMethod,
+        receivedAmount: options.receivedAmount,
+      });
+      setShowCheckoutModal(true);
+      return;
+    }
+
+    const tender = options.paymentMethod === 'cash' ? options.receivedAmount : undefined;
+    const sale = await completeSale(
+      options.paymentMethod,
+      undefined,
+      'Client Comptoir',
+      overallDiscount,
+      undefined,
+      'Vente vocale',
+      0,
+      undefined,
+      tender,
+      undefined
+    );
+
+    try {
+      confetti({
+        particleCount: 45,
+        spread: 55,
+        origin: { y: 0.8 },
+        colors: ['#2563eb', '#16a34a', '#0ea5e9']
+      });
+    } catch {}
+
+    setShowVoiceModal(false);
+    handleSaleSuccess(
+      sale,
+      sale.amountTendered,
+      sale.changeReturned,
+      options.shouldPrint
+    );
   };
 
   const handleExecuteExpressSale = async (
@@ -380,15 +458,17 @@ export const PosView: React.FC = () => {
 
     handleSaleSuccess(sale, sale.total, 0, shouldPrint);
 
-    setScanToast({
-      type: 'success',
-      title: shouldPrint 
-        ? `⚡ Vente Express : ${product.name}` 
-        : `⚡ Vente Express sans impression : ${product.name}`,
-      subtitle: `${quantity} ${product.unit} validé(s) (${sale.total.toLocaleString('fr-FR')} ${business.currency}) • Reçu N° ${sale.receiptNumber}`,
-      timestamp: Date.now(),
-      saleToView: !shouldPrint ? sale : undefined,
-    });
+    showScanFeedback(
+      {
+        type: 'success',
+        title: shouldPrint
+          ? `⚡ Vente Express : ${product.name}`
+          : `⚡ Vente Express sans impression : ${product.name}`,
+        subtitle: `${quantity} ${product.unit} validé(s) (${sale.total.toLocaleString('fr-FR')} ${business.currency}) • Reçu N° ${sale.receiptNumber}`,
+        saleToView: !shouldPrint ? sale : undefined,
+      },
+      5500
+    );
 
     return sale;
   };
@@ -416,11 +496,99 @@ export const PosView: React.FC = () => {
   };
 
   // --------------------------------------------------------
+  // UNIFIED BARCODE HANDLER (USB, Camera & Manual Enter)
+  // --------------------------------------------------------
+  const handleDetectedBarcode = useCallback(
+    (rawCode: string, scanInfo?: LastScanInfo, source: 'usb' | 'camera' | 'manual' = 'usb') => {
+      const cleanCode = stripAimAndControlChars(scanInfo?.decoded || rawCode).trim();
+      if (!cleanCode) return;
+
+      const info: LastScanInfo = scanInfo || {
+        raw: rawCode,
+        decoded: cleanCode,
+        charCount: cleanCode.length,
+        durationMs: 0,
+        avgIntervalMs: 0,
+        timestamp: Date.now(),
+        isKeyboardWedge: false,
+        terminator: 'manual',
+        azertyFixed: false,
+        alternatives: [cleanCode],
+      };
+
+      const match = products.find((p) => !p.archived && isProductBarcodeMatch(p, cleanCode, info));
+
+      if (match) {
+        if (match.currentStock > 0) {
+          addToCart(match, 1);
+          usbBarcodeScanner.playBeep();
+          showScanFeedback(
+            {
+              type: 'success',
+              title: match.name,
+              subtitle: `+1 ajouté (Prix : ${match.salePrice.toLocaleString('fr-FR')} ${business.currency}) • Réf : ${match.barcode || match.sku}`,
+            },
+            4000
+          );
+        } else {
+          usbBarcodeScanner.playError();
+          showScanFeedback(
+            {
+              type: 'warning',
+              title: `Stock épuisé : ${match.name}`,
+              subtitle: `Stock actuel : 0 ${match.unit}. Veuillez réapprovisionner ou ajuster l'inventaire.`,
+            },
+            5000
+          );
+        }
+        return;
+      }
+
+      // Check if the scanned barcode corresponds to a Bon d'Avoir
+      const foundAvoir = avoirs.find((a) => {
+        const num = a.numero.toLowerCase().trim();
+        const numClean = num.replace(/[-\s._]/g, '');
+        return info.alternatives.some((alt) => {
+          const clean = alt.toLowerCase().trim().replace(/[-\s._]/g, '');
+          return alt.toLowerCase().trim() === num || clean === numClean;
+        });
+      });
+
+      if (foundAvoir) {
+        usbBarcodeScanner.playBeep();
+        showScanFeedback(
+          {
+            type: 'avoir',
+            title: `Bon d'Avoir N° ${foundAvoir.numero} Détecté`,
+            subtitle: `Valeur : ${foundAvoir.montant.toLocaleString('fr-FR')} ${business.currency} • Bénéficiaire : ${foundAvoir.clientNom || 'Client'} • Statut : ${foundAvoir.statut.toUpperCase()}`,
+          },
+          6000
+        );
+        return;
+      }
+
+      // Unrecognized barcode — open modal so cashier can immediately link or create product
+      usbBarcodeScanner.playBeep();
+      const sourceLabel = source === 'camera' ? 'la caméra' : source === 'manual' ? 'saisie' : 'le lecteur';
+      showScanFeedback(
+        {
+          type: 'warning',
+          title: `Code non attribué : "${cleanCode}"`,
+          subtitle: `Lu par ${sourceLabel}. Associez-le à un article ou créez un nouveau produit.`,
+        },
+        6500
+      );
+
+      setUnassignedBarcodeModal({ code: cleanCode, info });
+      setAssignSearchTerm('');
+    },
+    [products, addToCart, avoirs, business.currency, showScanFeedback]
+  );
+
+  // --------------------------------------------------------
   // USB BARCODE SCANNER LISTENER & FOCUS MONITOR
   // --------------------------------------------------------
   useEffect(() => {
-    let toastTimeout: ReturnType<typeof setTimeout> | null = null;
-
     const unsubscribeFocus = usbBarcodeScanner.onFocusChange((focused) => {
       setIsWindowFocused(focused);
     });
@@ -432,83 +600,34 @@ export const PosView: React.FC = () => {
     const unsubscribeScan = usbBarcodeScanner.subscribe((scannedCode, scanInfo) => {
       setLastScanPulse(Date.now());
 
-      // Look up product by checking all normalized alternatives (raw, AZERTY fixed, code-based, sanitized, zero-padded)
-      const match = products.find(p => !p.archived && isProductBarcodeMatch(p, scannedCode, scanInfo));
-
-      if (match) {
-        if (match.currentStock > 0) {
-          addToCart(match, 1);
-          usbBarcodeScanner.playBeep();
-
-          if (toastTimeout) clearTimeout(toastTimeout);
-          setScanToast({
-            type: 'success',
-            title: match.name,
-            subtitle: `+1 ajouté (Prix : ${match.salePrice.toLocaleString('fr-FR')} ${business.currency}) • Réf : ${match.barcode || match.sku}`,
-            timestamp: Date.now()
-          });
-          toastTimeout = setTimeout(() => setScanToast(null), 4000);
-        } else {
-          usbBarcodeScanner.playError();
-
-          if (toastTimeout) clearTimeout(toastTimeout);
-          setScanToast({
-            type: 'warning',
-            title: `Stock épuisé : ${match.name}`,
-            subtitle: `Stock actuel : 0 ${match.unit}. Veuillez réapprovisionner ou ajuster l'inventaire.`,
-            timestamp: Date.now()
-          });
-          toastTimeout = setTimeout(() => setScanToast(null), 5000);
-        }
+      // Do not trigger background POS cart actions when another scanning modal is active
+      if (
+        showUsbScannerModal ||
+        showCheckoutModal ||
+        showBatchBarcodeModalPos ||
+        showScanner ||
+        unassignedBarcodeModal
+      ) {
         return;
       }
 
-      // Check if the scanned barcode corresponds to a Bon d'Avoir
-      const foundAvoir = avoirs.find(a => {
-        const num = a.numero.toLowerCase().trim();
-        const numClean = num.replace(/[-\s._]/g, '');
-        return scanInfo.alternatives.some(alt => {
-          const clean = alt.toLowerCase().trim().replace(/[-\s._]/g, '');
-          return alt.toLowerCase().trim() === num || clean === numClean;
-        });
-      });
-
-      if (foundAvoir) {
-        usbBarcodeScanner.playBeep();
-        if (toastTimeout) clearTimeout(toastTimeout);
-        setScanToast({
-          type: 'avoir',
-          title: `Bon d'Avoir N° ${foundAvoir.numero} Détecté`,
-          subtitle: `Valeur : ${foundAvoir.montant.toLocaleString('fr-FR')} ${business.currency} • Bénéficiaire : ${foundAvoir.clientNom || 'Client'} • Statut : ${foundAvoir.statut.toUpperCase()}`,
-          timestamp: Date.now()
-        });
-        toastTimeout = setTimeout(() => setScanToast(null), 6000);
-        return;
-      }
-
-      // Unrecognized barcode, but scanner was successfully read!
-      usbBarcodeScanner.playBeep();
-      if (toastTimeout) clearTimeout(toastTimeout);
-      setScanToast({
-        type: 'warning',
-        title: `Code scanné avec succès : "${scanInfo.decoded}"`,
-        subtitle: `Le lecteur a bien transmis le code (${scanInfo.charCount} car. en ${scanInfo.durationMs}ms). Cliquez pour l'attribuer à un article.`,
-        timestamp: Date.now()
-      });
-      toastTimeout = setTimeout(() => setScanToast(null), 7000);
-
-      // Open unassigned barcode modal so cashier can immediately link it to an article (e.g. W572)
-      setUnassignedBarcodeModal({ code: scannedCode, info: scanInfo });
-      setAssignSearchTerm('');
+      handleDetectedBarcode(scannedCode, scanInfo, 'usb');
     });
 
     return () => {
       unsubscribeFocus();
       unsubscribeRaw();
       unsubscribeScan();
-      if (toastTimeout) clearTimeout(toastTimeout);
+      if (scanToastTimeoutRef.current) clearTimeout(scanToastTimeoutRef.current);
     };
-  }, [products, addToCart, avoirs, business.currency]);
+  }, [
+    handleDetectedBarcode,
+    showUsbScannerModal,
+    showCheckoutModal,
+    showBatchBarcodeModalPos,
+    showScanner,
+    unassignedBarcodeModal,
+  ]);
 
   return (
     <div className="h-[calc(100vh-4rem)] flex flex-col lg:flex-row overflow-hidden bg-slate-50 relative">
@@ -577,38 +696,44 @@ export const PosView: React.FC = () => {
                       addToCart(exactSkuMatch, 1);
                       usbBarcodeScanner.playBeep();
                       setSearchQuery('');
-                      setScanToast({
-                        type: 'success',
-                        title: exactSkuMatch.name,
-                        subtitle: `+1 ajouté au panier (${exactSkuMatch.salePrice.toLocaleString('fr-FR')} ${business.currency})`,
-                        timestamp: Date.now()
-                      });
+                      showScanFeedback(
+                        {
+                          type: 'success',
+                          title: exactSkuMatch.name,
+                          subtitle: `+1 ajouté au panier (${exactSkuMatch.salePrice.toLocaleString('fr-FR')} ${business.currency})`,
+                        },
+                        3500
+                      );
                     } else {
                       usbBarcodeScanner.playError();
-                      setScanToast({
-                        type: 'warning',
-                        title: `Stock épuisé : ${exactSkuMatch.name}`,
-                        subtitle: `Stock actuel : 0 ${exactSkuMatch.unit}`,
-                        timestamp: Date.now()
-                      });
+                      showScanFeedback(
+                        {
+                          type: 'warning',
+                          title: `Stock épuisé : ${exactSkuMatch.name}`,
+                          subtitle: `Stock actuel : 0 ${exactSkuMatch.unit}`,
+                        },
+                        4500
+                      );
                     }
                   } else if (filteredProducts.length === 1 && filteredProducts[0].currentStock > 0) {
                     addToCart(filteredProducts[0], 1);
                     usbBarcodeScanner.playBeep();
                     setSearchQuery('');
-                    setScanToast({
-                      type: 'success',
-                      title: filteredProducts[0].name,
-                      subtitle: `+1 ajouté au panier (${filteredProducts[0].salePrice.toLocaleString('fr-FR')} ${business.currency})`,
-                      timestamp: Date.now()
-                    });
+                    showScanFeedback(
+                      {
+                        type: 'success',
+                        title: filteredProducts[0].name,
+                        subtitle: `+1 ajouté au panier (${filteredProducts[0].salePrice.toLocaleString('fr-FR')} ${business.currency})`,
+                      },
+                      3500
+                    );
                   }
                 }
               }}
-              className="w-full bg-white border border-slate-200 rounded-2xl pl-10 sm:pl-11 pr-24 py-2.5 sm:py-3 text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs font-medium transition"
+              className="w-full bg-white border border-slate-200 rounded-2xl pl-10 sm:pl-11 pr-32 sm:pr-36 py-2.5 sm:py-3 text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs font-medium transition"
             />
 
-            {/* In-bar Controls (Clear text & Quick Mic voice button) */}
+            {/* In-bar Controls (Clear text, Camera Scan & Quick Mic voice button) */}
             <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center space-x-1">
               {searchQuery && (
                 <button
@@ -620,6 +745,19 @@ export const PosView: React.FC = () => {
                 </button>
               )}
               <button
+                id="btn-pos-camera-scan"
+                type="button"
+                onClick={() => {
+                  if (scanToastTimeoutRef.current) clearTimeout(scanToastTimeoutRef.current);
+                  setScanToast(null);
+                  setShowScanner(true);
+                }}
+                className="p-1.5 sm:p-2 rounded-xl text-blue-600 hover:text-white hover:bg-blue-600 bg-blue-50 transition cursor-pointer flex items-center"
+                title="Scanner un code-barres avec la caméra pour vendre"
+              >
+                <ScanBarcode className="h-4 w-4" />
+              </button>
+              <button
                 id="btn-voice-command-trigger"
                 type="button"
                 onClick={() => setShowVoiceModal(true)}
@@ -630,6 +768,34 @@ export const PosView: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/* USB Barcode Scanner Diagnostics Button */}
+          <button
+            id="btn-pos-usb-scanner"
+            type="button"
+            onClick={() => setShowUsbScannerModal(true)}
+            className={`hidden sm:flex items-center space-x-1.5 border px-3 py-2 rounded-xl text-xs font-bold shadow-xs transition shrink-0 cursor-pointer ${
+              isWindowFocused
+                ? 'bg-emerald-50 border-emerald-200 hover:bg-emerald-100 text-emerald-800'
+                : 'bg-amber-50 border-amber-200 hover:bg-amber-100 text-amber-800'
+            }`}
+            title="Paramètres et diagnostic de la douchette code-barres USB"
+          >
+            <Barcode className={`h-4 w-4 ${isWindowFocused ? 'text-emerald-600' : 'text-amber-600'}`} />
+            <span className="hidden xl:inline">Scanner USB</span>
+          </button>
+
+          {/* Cash Drawer Quick Control Button */}
+          <button
+            id="btn-pos-cash-drawer"
+            type="button"
+            onClick={() => setShowCashDrawerModal(true)}
+            className="flex items-center space-x-1.5 bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-900 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold shadow-xs transition shrink-0 cursor-pointer"
+            title="Ouvrir ou configurer le tiroir-caisse (RJ11 / USB / Bluetooth / Pin 2 ou Pin 5)"
+          >
+            <Unlock className="h-4 w-4 text-amber-600" />
+            <span className="hidden md:inline">Tiroir</span>
+          </button>
 
           {/* 2nd Screen / Customer Display Quick Button */}
           <button
@@ -1066,8 +1232,13 @@ export const PosView: React.FC = () => {
           totalAmount={totalAmount}
           subtotal={subtotal}
           discount={overallDiscount}
+          initialPaymentMethod={checkoutInitialOptions?.paymentMethod}
+          initialReceivedAmount={checkoutInitialOptions?.receivedAmount}
           onSuccess={handleSaleSuccess}
-          onClose={() => setShowCheckoutModal(false)}
+          onClose={() => {
+            setShowCheckoutModal(false);
+            setCheckoutInitialOptions(null);
+          }}
         />
       )}
 
@@ -1190,19 +1361,11 @@ export const PosView: React.FC = () => {
       {/* BARCODE SCANNER MODAL */}
       {showScanner && (
         <BarcodeScanner
+          title="Scanner pour vendre"
+          subtitle="Placez le code-barres de l'article face à la caméra."
           onScan={(decodedText) => {
-            const searchLower = decodedText.trim().toLowerCase();
-            const exactSkuMatch = products.find(
-              p => !p.archived && (p.sku.toLowerCase() === searchLower || p.barcode?.toLowerCase() === searchLower)
-            );
-            
-            if (exactSkuMatch && exactSkuMatch.currentStock > 0) {
-              addToCart(exactSkuMatch, 1);
-              setShowScanner(false);
-            } else {
-              setSearchQuery(decodedText);
-              setShowScanner(false);
-            }
+            setShowScanner(false);
+            handleDetectedBarcode(decodedText, undefined, 'camera');
           }}
           onClose={() => setShowScanner(false)}
         />
@@ -1295,17 +1458,49 @@ export const PosView: React.FC = () => {
       )}
 
       {/* Floating Cash Drawer Notification Banner */}
-      {drawerToast && (
-        <div className="fixed top-18 right-5 z-50 bg-gradient-to-r from-amber-600 to-amber-500 text-white px-4 py-3 rounded-2xl shadow-2xl flex items-center space-x-3 border border-amber-300">
+      {drawerToast && !showCashDrawerModal && (
+        <div
+          className={`fixed top-18 right-4 z-40 max-w-sm px-4 py-3 rounded-2xl shadow-2xl flex items-start space-x-3 border ${
+            drawerToast.hardwareKicked
+              ? 'bg-gradient-to-r from-emerald-700 to-emerald-600 text-white border-emerald-300'
+              : 'bg-gradient-to-r from-amber-700 to-amber-600 text-white border-amber-300'
+          }`}
+        >
           <div className="h-9 w-9 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
-            <Unlock className="h-5 w-5 text-white animate-bounce" />
+            <Unlock className="h-5 w-5 text-white" />
           </div>
-          <div>
-            <p className="font-black text-xs sm:text-sm leading-tight flex items-center gap-1.5">
-              Caisse à Monnaie Ouverte 💵
+          <div className="min-w-0 flex-1">
+            <p className="font-black text-xs sm:text-sm leading-tight">
+              {drawerToast.hardwareKicked
+                ? 'Signal envoyé au tiroir-caisse'
+                : 'Tiroir non relié (son uniquement)'}
             </p>
-            <p className="text-[11px] text-amber-100 font-medium">{drawerToast.reason}</p>
+            <p className="text-[11px] text-white/90 font-medium mt-0.5 leading-snug">
+              {drawerToast.hardwareKicked
+                ? drawerToast.reason
+                : 'Aucune imprimante USB/Série/BLE connectée. Touchez ici pour configurer.'}
+            </p>
+            {!drawerToast.hardwareKicked && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerToast(null);
+                  setShowCashDrawerModal(true);
+                }}
+                className="mt-1.5 text-[11px] font-bold underline text-white cursor-pointer"
+              >
+                Configurer le tiroir
+              </button>
+            )}
           </div>
+          <button
+            type="button"
+            onClick={() => setDrawerToast(null)}
+            className="text-white/75 hover:text-white p-0.5 cursor-pointer shrink-0"
+            aria-label="Fermer"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 
@@ -1317,9 +1512,9 @@ export const PosView: React.FC = () => {
         />
       )}
 
-      {/* Floating USB Barcode Scanner Feedback Toast */}
-      {scanToast && (
-        <div className="fixed top-18 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-6 z-50 max-w-sm sm:max-w-md w-[calc(100%-2rem)] animate-in slide-in-from-top-3 fade-in duration-150">
+      {/* Floating Barcode Scanner / POS Feedback Toast */}
+      {scanToast && !showScanner && (
+        <div className="fixed top-18 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-6 z-40 max-w-sm sm:max-w-md w-[calc(100%-2rem)] animate-in slide-in-from-top-3 fade-in duration-150">
           <div className={`p-3.5 rounded-2xl shadow-2xl border flex items-start space-x-3 backdrop-blur-md ${
             scanToast.type === 'success'
               ? 'bg-emerald-900/95 text-white border-emerald-500/50 shadow-emerald-950/20'
@@ -1344,13 +1539,26 @@ export const PosView: React.FC = () => {
               {scanToast.type === 'error' && <AlertTriangle className="h-5 w-5" />}
             </div>
             <div className="flex-1 min-w-0 pr-1">
-              <div className="flex items-center justify-between">
+              <div className="flex items-start justify-between gap-2">
                 <p className="font-extrabold text-xs sm:text-sm truncate">
                   {scanToast.title}
                 </p>
-                <span className="text-[10px] font-mono opacity-70 ml-2 shrink-0">
-                  {scanToast.saleToView ? 'Vente Caisse' : 'Douchette USB'}
-                </span>
+                <div className="flex items-center space-x-1.5 shrink-0">
+                  <span className="text-[10px] font-mono opacity-70">
+                    {scanToast.saleToView ? 'Vente Caisse' : 'Scanner'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (scanToastTimeoutRef.current) clearTimeout(scanToastTimeoutRef.current);
+                      setScanToast(null);
+                    }}
+                    className="p-0.5 rounded-lg text-white/70 hover:text-white hover:bg-white/15 transition cursor-pointer"
+                    aria-label="Fermer la notification"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
               {scanToast.subtitle && (
                 <p className="text-[11px] leading-snug mt-0.5 opacity-90 text-slate-100">
@@ -1398,10 +1606,10 @@ export const PosView: React.FC = () => {
                 <div>
                   <div className="flex items-center space-x-1.5">
                     <h4 className="font-extrabold text-sm sm:text-base text-slate-900">
-                      Code Détecté par la Douchette USB
+                      Code-barres détecté
                     </h4>
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                      Signal Reçu
+                      Non attribué
                     </span>
                   </div>
                   <p className="text-xs font-mono font-black text-emerald-700 mt-0.5">
@@ -1420,7 +1628,7 @@ export const PosView: React.FC = () => {
 
             {/* Explanation */}
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 shrink-0">
-              💡 <strong>Votre douchette USB fonctionne à 100% !</strong> Ce code-barres n'est pas encore associé à un article de votre boutique. Choisissez ci-dessous à quel modèle ou article l'attribuer :
+              💡 <strong>Code-barres bien détecté !</strong> Ce code n'est pas encore associé à un article de votre boutique. Choisissez ci-dessous à quel modèle ou article l'attribuer :
             </div>
 
             {/* Search Input */}
@@ -1473,12 +1681,14 @@ export const PosView: React.FC = () => {
                             addToCart(p, 1);
                           }
                           usbBarcodeScanner.playBeep();
-                          setScanToast({
-                            type: 'success',
-                            title: `Code attribué à ${p.name}`,
-                            subtitle: `Le code "${cleanBarcode}" est maintenant lié avec succès ! ${p.currentStock > 0 ? '+1 ajouté au panier !' : ''}`,
-                            timestamp: Date.now()
-                          });
+                          showScanFeedback(
+                            {
+                              type: 'success',
+                              title: `Code attribué à ${p.name}`,
+                              subtitle: `Le code "${cleanBarcode}" est maintenant lié avec succès ! ${p.currentStock > 0 ? '+1 ajouté au panier !' : ''}`,
+                            },
+                            3500
+                          );
                           setUnassignedBarcodeModal(null);
                         } catch (err) {
                           console.error('Erreur attribution code-barres:', err);
@@ -1509,6 +1719,16 @@ export const PosView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    const cleanCode = stripAimAndControlChars(
+                      unassignedBarcodeModal.info?.decoded || unassignedBarcodeModal.code
+                    ).trim();
+                    try {
+                      if (cleanCode) {
+                        sessionStorage.setItem('bizpilot_pending_new_barcode', cleanCode);
+                      }
+                    } catch {
+                      // Ignore storage errors
+                    }
                     setUnassignedBarcodeModal(null);
                     setActiveTab('products');
                   }}
@@ -1541,6 +1761,10 @@ export const PosView: React.FC = () => {
         isOpen={showVoiceModal}
         onClose={() => setShowVoiceModal(false)}
         products={products}
+        cartItems={cart}
+        cartTotal={totalAmount}
+        currency={business.currency}
+        hasLastSale={Boolean(lastPrintableSale || sales[0])}
         onAddToCart={(product, quantity) => {
           const isZeroStock = product.currentStock <= 0;
           addToCart(product, quantity);
@@ -1553,48 +1777,61 @@ export const PosView: React.FC = () => {
           } catch {}
 
           if (isZeroStock) {
-            setScanToast({
-              type: 'warning',
-              title: `🎤 Ajouté : ${product.name} (+${quantity})`,
-              subtitle: `Attention : Stock informatique actuellement à 0 ${product.unit}. Vente autorisée en caisse.`,
-              timestamp: Date.now()
-            });
-            setTimeout(() => setScanToast(null), 5000);
+            showScanFeedback(
+              {
+                type: 'warning',
+                title: `Commande Vocale : ${product.name} (+${quantity})`,
+                subtitle: `Stock informatique actuellement à 0 ${product.unit}. Vente autorisée en caisse.`,
+              },
+              5000
+            );
           } else {
-            setScanToast({
-              type: 'success',
-              title: `🎤 Commande Vocale : ${product.name}`,
-              subtitle: `+${quantity} ajouté(s) au panier (Total : ${(product.salePrice * quantity).toLocaleString('fr-FR')} ${business.currency})`,
-              timestamp: Date.now()
-            });
-            setTimeout(() => setScanToast(null), 4000);
+            showScanFeedback(
+              {
+                type: 'success',
+                title: `Commande Vocale : ${product.name}`,
+                subtitle: `+${quantity} ajouté(s) au panier (${(product.salePrice * quantity).toLocaleString('fr-FR')} ${business.currency})`,
+              },
+              4000
+            );
           }
         }}
         onRemoveFromCart={(productId) => {
           removeFromCart(productId);
-          setScanToast({
-            type: 'warning',
-            title: '🎤 Article retiré',
-            subtitle: 'Le produit a été retiré du panier.',
-            timestamp: Date.now()
-          });
-          setTimeout(() => setScanToast(null), 3500);
+          showScanFeedback(
+            {
+              type: 'warning',
+              title: 'Article retiré',
+              subtitle: 'Le produit a été retiré du panier.',
+            },
+            3500
+          );
         }}
         onClearCart={() => {
           clearCart();
           setOverallDiscount(0);
-          setScanToast({
-            type: 'warning',
-            title: '🎤 Panier vidé',
-            subtitle: 'Le panier est réinitialisé.',
-            timestamp: Date.now()
-          });
-          setTimeout(() => setScanToast(null), 3000);
+          showScanFeedback(
+            {
+              type: 'warning',
+              title: 'Panier vidé',
+              subtitle: 'Le panier est réinitialisé.',
+            },
+            3000
+          );
         }}
-        onCheckout={() => {
+        onCheckout={(options) => {
           setShowVoiceModal(false);
-          if (cart.length > 0) {
-            setShowCheckoutModal(true);
+          setCheckoutInitialOptions(
+            options ? { paymentMethod: options.paymentMethod, receivedAmount: options.receivedAmount } : null
+          );
+          setShowCheckoutModal(true);
+        }}
+        onDirectValidate={handleVoiceDirectValidate}
+        onPrintLastReceipt={() => {
+          const targetSale = lastPrintableSale || sales[0] || null;
+          setShowVoiceModal(false);
+          if (targetSale) {
+            setLastCompletedSale(targetSale);
           }
         }}
         voiceTtsEnabled={voiceTtsEnabled}

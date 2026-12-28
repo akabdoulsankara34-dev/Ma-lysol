@@ -151,13 +151,24 @@ export class EscPosEncoder {
     return this;
   }
 
-  // Cash drawer kick-out pulse (ESC p m t1 t2 & DLE DC4 real-time kick)
+  // Cash drawer kick-out pulse (ESC p m t1 t2 and/or DLE DC4 real-time kick)
   // Connects via RJ11 / RJ12 from receipt printer to cash drawer
-  openDrawer(pin: 0 | 1 = 0): this {
-    // ESC p pin 25 250 (pulse 50ms ON, 500ms OFF)
-    this.buffer.push(ESC, 0x70, pin, 0x19, 0xFA);
-    // Real-time pulse DLE DC4 1 pin 5
-    this.buffer.push(0x10, 0x14, 0x01, pin, 0x05);
+  openDrawer(
+    pin: 0 | 1 = 0,
+    pulseDurationTicks: number = 50,
+    pulseMode: 'esc_p' | 'dle_dc4' | 'both' = 'esc_p'
+  ): this {
+    const t1 = Math.max(10, Math.min(255, Math.round(pulseDurationTicks)));
+    const t2 = Math.max(t1, Math.min(255, 250));
+    if (pulseMode === 'esc_p' || pulseMode === 'both') {
+      // ESC p m t1 t2 (pulse ON = t1 * 2ms, OFF = t2 * 2ms)
+      this.buffer.push(ESC, 0x70, pin, t1, t2);
+    }
+    if (pulseMode === 'dle_dc4' || pulseMode === 'both') {
+      // Real-time pulse DLE DC4 1 m t (t * 100ms, clamped 1..8)
+      const rtTicks = Math.max(1, Math.min(8, Math.round((t1 * 2) / 100)));
+      this.buffer.push(0x10, 0x14, 0x01, pin, rtTicks);
+    }
     return this;
   }
 
@@ -486,18 +497,21 @@ class BluetoothPosPrinter {
     return this.device?.name || this.getLastPairedDeviceName() || null;
   }
 
+  getActiveConnectedDeviceName(): string | null {
+    return this.isConnected() ? (this.device?.name || this.getLastPairedDeviceName() || 'POS-80 BLE') : null;
+  }
+
   // Trigger cash drawer kick-out command via connected Bluetooth POS Printer
-  async kickDrawer(): Promise<boolean> {
-    try {
-      if (!this.isConnected()) return false;
-      const encoder = new EscPosEncoder();
-      encoder.openDrawer(0);
-      await this.printData(encoder.encode());
-      return true;
-    } catch (err) {
-      console.warn('Could not kick drawer via Bluetooth printer:', err);
-      return false;
-    }
+  async kickDrawer(
+    pin: 0 | 1 = 0,
+    pulseDurationTicks: number = 50,
+    pulseMode: 'esc_p' | 'dle_dc4' | 'both' = 'esc_p'
+  ): Promise<boolean> {
+    if (!this.isConnected()) return false;
+    const encoder = new EscPosEncoder();
+    encoder.openDrawer(pin, pulseDurationTicks, pulseMode);
+    await this.printData(encoder.encode());
+    return true;
   }
 }
 

@@ -159,6 +159,10 @@ service cloud.firestore {
       allow read, write: if isAuthenticated();
     }
 
+    match /inventory_sessions/{sessionId} {
+      allow read, write: if isAuthenticated();
+    }
+
     match /customers/{customerId} {
       allow read, write: if isAuthenticated();
     }
