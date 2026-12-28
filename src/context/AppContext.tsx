@@ -44,7 +44,7 @@ import {
   initialAvoirs
 } from '../data/initialDemoData';
 import { soundEffects } from '../lib/sound';
-import { isToday, getSafeDate, getSafeDateString } from '../lib/dateUtils';
+import { isToday, isInWeek, getSafeDate, getSafeDateString } from '../lib/dateUtils';
 import {
   auth,
   db,
@@ -3869,8 +3869,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Compute live Business Summary for current scoped business
   const summary: BusinessSummary = useMemo(() => {
-    const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
@@ -3897,7 +3895,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         todaySalesCount += 1;
         todayProfit += (sale.profit || 0);
       }
-      if (saleDate >= sevenDaysAgo) {
+      if (isInWeek(sale.createdAt)) {
         weekSales += (sale.total || 0);
       }
       if (saleDate >= thirtyDaysAgo) {

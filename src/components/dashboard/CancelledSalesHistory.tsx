@@ -25,7 +25,8 @@ import {
   isToday, 
   getSafeDate, 
   formatDateFr, 
-  formatTimeFr 
+  formatTimeFr,
+  isInWeek
 } from '../../lib/dateUtils';
 
 export const CancelledSalesHistory: React.FC = () => {
@@ -42,9 +43,6 @@ export const CancelledSalesHistory: React.FC = () => {
 
   // Apply search and filters
   const filteredCancelledSales = useMemo(() => {
-    const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-    
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
@@ -73,7 +71,7 @@ export const CancelledSalesHistory: React.FC = () => {
       if (periodFilter === 'today') {
         if (!isToday(cancelDateVal)) return false;
       } else if (periodFilter === 'week') {
-        if (cancelDate < sevenDaysAgo) return false;
+        if (!isInWeek(cancelDateVal)) return false;
       } else if (periodFilter === 'month') {
         if (cancelDate < thirtyDaysAgo) return false;
       }
@@ -285,7 +283,7 @@ export const CancelledSalesHistory: React.FC = () => {
                   periodFilter === 'week' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                7j
+                Semaine
               </button>
               <button
                 onClick={() => setPeriodFilter('month')}

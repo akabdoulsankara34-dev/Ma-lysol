@@ -18,7 +18,9 @@ import {
   Award,
   Radio,
   BarChart3,
-  RotateCcw
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import { RemoteLiveMonitor } from './RemoteLiveMonitor';
 import { CancelledSalesHistory } from './CancelledSalesHistory';
@@ -27,7 +29,9 @@ import {
   getSafeDateString, 
   isToday, 
   getSafeDate, 
-  formatDateFr 
+  formatDateFr,
+  getWeekDays,
+  isInWeek
 } from '../../lib/dateUtils';
 
 export const DashboardView: React.FC = () => {
@@ -44,18 +48,26 @@ export const DashboardView: React.FC = () => {
   } = useApp();
 
   const [viewMode, setViewMode] = useState<'live' | 'analytics' | 'cancellations'>('live');
-  const [period, setPeriod] = useState<'today' | 'week' | 'month' | 'all'>('month');
+  const [period, setPeriod] = useState<'today' | 'week' | 'last_week' | 'month' | 'all'>('month');
+  const [weekOffset, setWeekOffset] = useState<number>(0);
+
+  const selectedWeekRef = useMemo(() => {
+    const ref = new Date();
+    ref.setDate(ref.getDate() + weekOffset * 7);
+    return ref;
+  }, [weekOffset]);
 
   // Filter dates for standard KPI cards
   const filteredData = useMemo(() => {
     let cutoffDate = new Date();
+    const lastWeekRef = new Date();
+    lastWeekRef.setDate(lastWeekRef.getDate() - 7);
+
     if (period === 'today') {
       cutoffDate.setHours(0, 0, 0, 0);
-    } else if (period === 'week') {
-      cutoffDate.setDate(cutoffDate.getDate() - 7);
     } else if (period === 'month') {
       cutoffDate.setDate(cutoffDate.getDate() - 30);
-    } else {
+    } else if (period !== 'week' && period !== 'last_week') {
       cutoffDate = new Date(0); // all
     }
 
@@ -64,18 +76,24 @@ export const DashboardView: React.FC = () => {
 
     const filteredSales = activeSales.filter(s => {
       if (period === 'today') return isToday(s.createdAt);
+      if (period === 'week') return isInWeek(s.createdAt);
+      if (period === 'last_week') return isInWeek(s.createdAt, lastWeekRef);
       return getSafeDate(s.createdAt) >= cutoffDate;
     });
 
     const filteredCancelledSales = cancelledSales.filter(s => {
       const cDate = s.cancelledAt || s.createdAt;
       if (period === 'today') return isToday(cDate);
+      if (period === 'week') return isInWeek(cDate);
+      if (period === 'last_week') return isInWeek(cDate, lastWeekRef);
       return getSafeDate(cDate) >= cutoffDate;
     });
 
     const filteredExpenses = expenses.filter(e => {
       const expDateVal = e.createdAt || (e as any).date;
       if (period === 'today') return isToday(expDateVal);
+      if (period === 'week') return isInWeek(expDateVal);
+      if (period === 'last_week') return isInWeek(expDateVal, lastWeekRef);
       return getSafeDate(expDateVal) >= cutoffDate;
     });
 
@@ -151,15 +169,14 @@ export const DashboardView: React.FC = () => {
 
   // Analytical Reports (Weekly / Monthly Tables)
   const reportsData = useMemo(() => {
-    // 1. Weekly Report (Last 7 Days)
+    // 1. Weekly Report (Selected calendar week: Monday to Sunday)
+    const weekDates = getWeekDays(selectedWeekRef);
     const weekDays: Record<string, { date: string; label: string; revenue: number; cost: number; expense: number; profit: number }> = {};
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
+    weekDates.forEach((d) => {
       const dateStr = getSafeDateString(d);
       const label = d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
       weekDays[dateStr] = { date: dateStr, label, revenue: 0, cost: 0, expense: 0, profit: 0 };
-    }
+    });
     
     // 2. Monthly Report
     const months: Record<string, { monthStr: string; label: string; revenue: number; cost: number; expense: number; profit: number }> = {};
@@ -219,7 +236,14 @@ export const DashboardView: React.FC = () => {
       weekly: Object.values(weekDays),
       monthly: Object.values(months).sort((a, b) => b.monthStr.localeCompare(a.monthStr)) // Newest first
     };
-  }, [sales, expenses]);
+  }, [sales, expenses, selectedWeekRef]);
+
+  const weekLabel =
+    weekOffset === 0
+      ? 'Semaine en cours'
+      : weekOffset === -1
+        ? 'Semaine passée'
+        : `Il y a ${Math.abs(weekOffset)} semaines`;
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
@@ -305,12 +329,26 @@ export const DashboardView: React.FC = () => {
                 Aujourd'hui
               </button>
               <button
-                onClick={() => setPeriod('week')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                onClick={() => {
+                  setPeriod('week');
+                  setWeekOffset(0);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                   period === 'week' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-200/60'
                 }`}
               >
-                7 Jours
+                Semaine
+              </button>
+              <button
+                onClick={() => {
+                  setPeriod('last_week');
+                  setWeekOffset(-1);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  period === 'last_week' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-200/60'
+                }`}
+              >
+                Semaine passée
               </button>
               <button
                 onClick={() => setPeriod('month')}
@@ -572,12 +610,66 @@ export const DashboardView: React.FC = () => {
         
         {/* Weekly Report Table */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center space-x-2">
-              <Calendar className="h-5 w-5 text-blue-600" />
-              <h3 className="font-bold text-sm sm:text-base text-slate-900">
-                Récapitulatif de la Semaine (7 Derniers Jours)
-              </h3>
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <div className="flex items-center space-x-2">
+                <Calendar className="h-5 w-5 text-blue-600" />
+                <h3 className="font-bold text-sm sm:text-base text-slate-900">
+                  Récapitulatif de la Semaine (Lundi au Dimanche)
+                </h3>
+              </div>
+              {reportsData.weekly.length === 7 && (
+                <p className="text-xs font-semibold text-slate-500 capitalize mt-0.5 ml-7">
+                  {weekLabel} • Du {reportsData.weekly[0].label} au {reportsData.weekly[6].label}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setWeekOffset(prev => prev - 1)}
+                className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition cursor-pointer"
+                title="Semaine précédente"
+                aria-label="Semaine précédente"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setWeekOffset(-1)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  weekOffset === -1
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                Semaine passée
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setWeekOffset(0)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  weekOffset === 0
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                En cours
+              </button>
+
+              <button
+                type="button"
+                disabled={weekOffset === 0}
+                onClick={() => setWeekOffset(prev => Math.min(0, prev + 1))}
+                className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                title="Semaine suivante"
+                aria-label="Semaine suivante"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
             </div>
           </div>
           <div className="overflow-x-auto">

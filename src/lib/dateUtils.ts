@@ -115,3 +115,46 @@ export const formatTimeFr = (dateVal?: any): string => {
     return '--:--';
   }
 };
+
+/**
+ * Returns local week boundaries from Monday 00:00:00.000 to Sunday 23:59:59.999.
+ */
+export const getWeekBounds = (referenceDate: Date = new Date()): { start: Date; end: Date } => {
+  const start = new Date(referenceDate);
+  const day = start.getDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  start.setDate(start.getDate() + diffToMonday);
+  start.setHours(0, 0, 0, 0);
+
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  end.setHours(23, 59, 59, 999);
+
+  return { start, end };
+};
+
+/**
+ * Returns the 7 local Date objects from Monday to Sunday of the given week.
+ */
+export const getWeekDays = (referenceDate: Date = new Date()): Date[] => {
+  const { start } = getWeekBounds(referenceDate);
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    return d;
+  });
+};
+
+/**
+ * Safely checks whether a date falls within the Monday-to-Sunday week containing referenceDate.
+ */
+export const isInWeek = (dateVal?: any, referenceDate: Date = new Date()): boolean => {
+  if (!dateVal) return false;
+  try {
+    const { start, end } = getWeekBounds(referenceDate);
+    const d = getSafeDate(dateVal);
+    return d >= start && d <= end;
+  } catch {
+    return false;
+  }
+};
