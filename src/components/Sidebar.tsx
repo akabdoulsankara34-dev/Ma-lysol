@@ -30,12 +30,19 @@ import {
   Bot
 } from 'lucide-react';
 
+import {
+  canAccessSettings,
+  isManagerOrOwner,
+  isStockManagerOrAbove,
+} from '../lib/permissions';
+
 export const Sidebar: React.FC = () => {
   const { activeTab, setActiveTab, currentUser, summary, cart, isPlatformAdminUnlocked, activeCashSession } = useApp();
   const [isCollapsed, setIsCollapsed] = useState(false);
 
-  const isOwner = currentUser.role === 'owner' || currentUser.role === 'admin';
-  const isStockManager = currentUser.role === 'stock_manager' || isOwner;
+  const canDashboard = isManagerOrOwner(currentUser);
+  const canSettings = canAccessSettings(currentUser);
+  const isStockManager = isStockManagerOrAbove(currentUser);
 
   const navItems = [
     {
@@ -143,14 +150,14 @@ export const Sidebar: React.FC = () => {
       icon: TrendingUp,
       badge: 'Live',
       badgeColor: 'bg-red-600 text-white font-black text-[10px] uppercase tracking-wider',
-      allowed: isOwner,
+      allowed: canDashboard,
     },
     {
       id: 'settings' as const,
       label: 'Paramètres & Équipe',
       icon: Settings,
       badge: null,
-      allowed: isOwner,
+      allowed: canSettings,
     },
     {
       id: 'admin' as const,
@@ -163,7 +170,7 @@ export const Sidebar: React.FC = () => {
   ];
 
   return (
-    <aside className={`hidden lg:flex lg:flex-col ${isCollapsed ? 'w-20 items-center' : 'w-64'} bg-slate-900 text-slate-300 border-r border-slate-800 p-4 shrink-0 min-h-[calc(100vh-4rem)] transition-all duration-300 ease-in-out`}>
+    <aside className={`hidden lg:flex lg:flex-col ${isCollapsed ? 'w-20 items-center' : 'w-64'} bg-slate-900 text-slate-300 border-r border-slate-800 p-4 shrink-0 lg:sticky lg:top-16 lg:h-[calc(100vh-4rem)] lg:overflow-y-auto transition-all duration-300 ease-in-out`}>
       <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'justify-between'} w-full mb-4 mt-1`}>
         {!isCollapsed && (
           <span className="px-2 text-xs font-semibold uppercase text-slate-500 tracking-wider">

@@ -29,6 +29,7 @@ import {
   InventoryScope
 } from '../types';
 import { computeInventorySummary } from '../lib/inventoryReport';
+import { isOwnerRole } from '../lib/permissions';
 import { 
   initialBusinesses,
   initialBusiness, 
@@ -666,7 +667,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (storeUsers.length > 0) {
-      const defaultOwner = storeUsers.find(u => u.role === 'owner') || storeUsers[0];
+      const defaultOwner = storeUsers.find(u => isOwnerRole(u)) || storeUsers[0];
       setCurrentUser(defaultOwner);
     } else {
       const newOwner: AppUser = {
@@ -771,7 +772,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsUserAuthenticated(false);
       const storeUsers = allUsers.filter(u => u.businessId === target.id);
       if (storeUsers.length > 0) {
-        setCurrentUser(storeUsers.find(u => u.role === 'owner') || storeUsers[0]);
+        setCurrentUser(storeUsers.find(u => isOwnerRole(u)) || storeUsers[0]);
       }
     }
   }, [allBusinesses, allUsers]);
@@ -856,7 +857,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const fallback = allBusinesses.find(b => b.id !== id) || initialBusinesses[0];
       setBusiness(fallback);
       const fallbackUsers = allUsers.filter(u => u.businessId === fallback.id);
-      setCurrentUser(fallbackUsers[0] || initialUsers[0]);
+      setCurrentUser(fallbackUsers.find(u => isOwnerRole(u)) || fallbackUsers[0] || initialUsers[0]);
     }
 
     await ensureFirebaseAuth();
@@ -945,7 +946,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (currentUser.id === id) {
       const remaining = allUsers.filter(u => u.id !== id && u.businessId === business.id);
       if (remaining.length > 0) {
-        setCurrentUser(remaining[0]);
+        setCurrentUser(remaining.find(u => isOwnerRole(u)) || remaining[0]);
       }
     }
 

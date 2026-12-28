@@ -38,6 +38,11 @@ import {
   UserProfileView,
   useDigiSolia,
 } from './digisolia';
+import {
+  canAccessSettings,
+  isManagerOrOwner,
+  isStockManagerOrAbove,
+} from './lib/permissions';
 
 const MainLayout: React.FC = () => {
   const { 
@@ -85,16 +90,16 @@ const MainLayout: React.FC = () => {
     );
   }
 
-  const isOwner = currentUser.role === 'owner' || currentUser.role === 'admin';
-  const isManager = currentUser.role === 'manager' || isOwner;
-  const isStockManager = currentUser.role === 'stock_manager' || isManager;
+  const canSettings = canAccessSettings(currentUser);
+  const isManager = isManagerOrOwner(currentUser);
+  const isStockManager = isStockManagerOrAbove(currentUser);
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col text-slate-900 dark:text-slate-100 font-sans antialiased selection:bg-blue-600 selection:text-white">
       {/* Top Navbar */}
       <Navbar />
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex min-h-0">
         {/* Desktop Sidebar */}
         <Sidebar />
 
@@ -117,7 +122,7 @@ const MainLayout: React.FC = () => {
             {activeTab === 'customers' && <CustomersView />}
             {activeTab === 'expenses' && <ExpensesView />}
             {activeTab === 'dashboard' && (isManager ? <DashboardView /> : <PosView />)}
-            {activeTab === 'settings' && (isOwner ? <SettingsView /> : <PosView />)}
+            {activeTab === 'settings' && (canSettings ? <SettingsView /> : <PosView />)}
             {activeTab === 'customer_display' && (
               <CustomerDisplayView 
                 isStandaloneWindow={false} 

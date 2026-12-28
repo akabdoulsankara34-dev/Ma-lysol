@@ -22,6 +22,7 @@ import {
   Copy,
   MessageSquare
 } from 'lucide-react';
+import { canManageTeam, isOwnerRole } from '../../lib/permissions';
 
 export const TeamAccessManager: React.FC = () => {
   const { 
@@ -61,7 +62,8 @@ export const TeamAccessManager: React.FC = () => {
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [showPinsVisible, setShowPinsVisible] = useState(false);
 
-  const isOwner = currentUser.role === 'owner' || currentUser.role === 'admin';
+  const isCurrentUserOwner = isOwnerRole(currentUser);
+  const isOwner = canManageTeam(currentUser);
 
   const handleRoleChange = (newRole: UserRole) => {
     setRole(newRole);
@@ -210,13 +212,15 @@ export const TeamAccessManager: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => setShowPinsVisible(!showPinsVisible)}
-            className="flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition"
-          >
-            {showPinsVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            <span>{showPinsVisible ? 'Masquer PINs' : 'Afficher PINs'}</span>
-          </button>
+          {isOwner && (
+            <button
+              onClick={() => setShowPinsVisible(!showPinsVisible)}
+              className="flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition"
+            >
+              {showPinsVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              <span>{showPinsVisible ? 'Masquer PINs' : 'Afficher PINs'}</span>
+            </button>
+          )}
 
           {isOwner && (
             <button
@@ -278,7 +282,7 @@ export const TeamAccessManager: React.FC = () => {
                   <Key className="h-3.5 w-3.5 text-blue-600" />
                   <span className="font-medium">Code PIN Caisse :</span>
                   <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded text-slate-900">
-                    {showPinsVisible ? (user.pin || '0000') : '••••'}
+                    {showPinsVisible && isOwner && (isCurrentUserOwner || !isOwnerRole(user)) ? (user.pin || '0000') : '••••'}
                   </span>
                 </div>
 
@@ -312,8 +316,8 @@ export const TeamAccessManager: React.FC = () => {
               </div>
             </div>
 
-            {/* Bottom Actions for Owner */}
-            {isOwner && (
+            {/* Bottom Actions for Owner / Authorized Team Manager */}
+            {isOwner && (isCurrentUserOwner || !isOwnerRole(user)) && (
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-1 text-xs">
                 <div className="flex items-center gap-1">
                   <button

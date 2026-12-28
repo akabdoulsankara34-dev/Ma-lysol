@@ -24,10 +24,12 @@ import {
   Headphones,
   BookOpen,
   MessageSquarePlus,
-  Bot
+  Bot,
+  Settings
 } from 'lucide-react';
 import { useDigiSolia } from '../digisolia';
 import { PWAInstallButton } from './common/PWAInstallButton';
+import { canAccessSettings, getRoleLabel } from '../lib/permissions';
 
 export const Navbar: React.FC = () => {
   const { 
@@ -84,19 +86,22 @@ export const Navbar: React.FC = () => {
   }, []);
 
   const unreadNotifs = notifications.filter(n => !n.read);
+  const canSettings = canAccessSettings(currentUser);
 
   const getRoleBadge = (role: string) => {
+    const label = getRoleLabel(role);
     switch (role) {
       case 'owner':
-        return <span className="bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold px-2 py-0.5 rounded-md">Propriétaire</span>;
+      case 'admin':
+        return <span className="bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold px-2 py-0.5 rounded-md">{label}</span>;
       case 'manager':
-        return <span className="bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-semibold px-2 py-0.5 rounded-md">Gérant</span>;
+        return <span className="bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-semibold px-2 py-0.5 rounded-md">{label}</span>;
       case 'cashier':
-        return <span className="bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-semibold px-2 py-0.5 rounded-md">Caissier</span>;
+        return <span className="bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-semibold px-2 py-0.5 rounded-md">{label}</span>;
       case 'stock_manager':
-        return <span className="bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-semibold px-2 py-0.5 rounded-md">Stock</span>;
+        return <span className="bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-semibold px-2 py-0.5 rounded-md">{label}</span>;
       default:
-        return <span className="bg-slate-100 text-slate-700 text-[10px] px-2 py-0.5 rounded-md">{role}</span>;
+        return <span className="bg-slate-100 text-slate-700 text-[10px] px-2 py-0.5 rounded-md">{label}</span>;
     }
   };
 
@@ -323,6 +328,20 @@ export const Navbar: React.FC = () => {
               <BookOpen className="h-4 w-4" />
             </button>
 
+            {/* Quick Access: Paramètres & Équipe */}
+            {canSettings && (
+              <button
+                id="btn-navbar-settings"
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                title="Paramètres & Équipe"
+                aria-label="Paramètres & Équipe"
+                className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            )}
+
             {/* Quick Session Lock Button */}
             <button
               type="button"
@@ -348,7 +367,7 @@ export const Navbar: React.FC = () => {
                 </div>
                 <div className="hidden md:flex flex-col text-left">
                   <span className="font-semibold text-slate-900 dark:text-white leading-tight">{currentUser.name.split(' ')[0]}</span>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400 capitalize">{currentUser.role === 'owner' ? 'Propriétaire' : currentUser.role === 'manager' ? 'Gérant' : currentUser.role === 'cashier' ? 'Caissier' : 'Stock'}</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">{getRoleLabel(currentUser.role)}</span>
                 </div>
                 <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
               </button>
@@ -389,6 +408,23 @@ export const Navbar: React.FC = () => {
                   </div>
 
                   <div className="border-t border-slate-100 dark:border-slate-800 mt-1 pt-1 px-1 space-y-1">
+                    {canSettings ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowUserDropdown(false);
+                          setActiveTab('settings');
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-lg text-xs text-blue-700 dark:text-sky-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 flex items-center gap-2 font-bold transition cursor-pointer"
+                      >
+                        <Settings className="h-3.5 w-3.5 text-blue-600 dark:text-sky-400" />
+                        <span>Paramètres & Équipe</span>
+                      </button>
+                    ) : (
+                      <p className="px-3 py-1.5 text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                        Profil restreint : sélectionnez un compte Propriétaire ou Gérant ci-dessus pour accéder à <strong>Paramètres & Équipe</strong>.
+                      </p>
+                    )}
                     <button
                       type="button"
                       onClick={() => {

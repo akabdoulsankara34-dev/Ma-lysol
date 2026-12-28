@@ -36,6 +36,12 @@ import {
   Bot
 } from 'lucide-react';
 import { NavigationTab } from '../types';
+import {
+  canAccessSettings,
+  getRoleLabel,
+  isManagerOrOwner,
+  isStockManagerOrAbove,
+} from '../lib/permissions';
 
 export const MobileDrawer: React.FC = () => {
   const { 
@@ -60,8 +66,9 @@ export const MobileDrawer: React.FC = () => {
 
   if (!isMobileDrawerOpen) return null;
 
-  const isOwner = currentUser.role === 'owner' || currentUser.role === 'admin';
-  const isStockManager = currentUser.role === 'stock_manager' || isOwner;
+  const canDashboard = isManagerOrOwner(currentUser);
+  const canSettings = canAccessSettings(currentUser);
+  const isStockManager = isStockManagerOrAbove(currentUser);
 
   interface DrawerItem {
     id: NavigationTab;
@@ -201,7 +208,7 @@ export const MobileDrawer: React.FC = () => {
           icon: TrendingUp,
           badge: 'Live',
           badgeColor: 'bg-red-600 text-white font-black',
-          allowed: isOwner,
+          allowed: canDashboard,
         },
       ],
     },
@@ -213,7 +220,7 @@ export const MobileDrawer: React.FC = () => {
           label: 'Paramètres & Équipe',
           icon: Settings,
           badge: null,
-          allowed: isOwner,
+          allowed: canSettings,
         },
         {
           id: 'admin',
@@ -296,11 +303,7 @@ export const MobileDrawer: React.FC = () => {
     setIsMobileDrawerOpen(false);
   };
 
-  const roleName = 
-    currentUser.role === 'owner' ? 'Propriétaire' :
-    currentUser.role === 'manager' ? 'Gérant' :
-    currentUser.role === 'cashier' ? 'Caissier' :
-    currentUser.role === 'stock_manager' ? 'Stock' : currentUser.role;
+  const roleName = getRoleLabel(currentUser.role);
 
   return (
     <div className="fixed inset-0 z-50 lg:hidden animate-in fade-in duration-200">
