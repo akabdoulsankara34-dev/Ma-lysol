@@ -15,11 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { NavigationTab } from '../../types';
-import {
-  canAccessSettings,
-  isManagerOrOwner,
-  isStockManagerOrAbove,
-} from '../../lib/permissions';
+import { canAccessTab } from '../../lib/permissions';
 
 type GuideCategory =
   | 'all'
@@ -176,16 +172,7 @@ export const HowToUseView: React.FC = () => {
 
   const canNavigateTo = (tab?: NavigationTab) => {
     if (!tab) return false;
-    if (tab === 'settings') {
-      return canAccessSettings(currentUser);
-    }
-    if (tab === 'dashboard') {
-      return isManagerOrOwner(currentUser);
-    }
-    if (tab === 'stock') {
-      return isStockManagerOrAbove(currentUser);
-    }
-    return true;
+    return canAccessTab(currentUser, tab);
   };
 
   return (

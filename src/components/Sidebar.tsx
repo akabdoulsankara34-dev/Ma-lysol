@@ -30,19 +30,14 @@ import {
   Bot
 } from 'lucide-react';
 
-import {
-  canAccessSettings,
-  isManagerOrOwner,
-  isStockManagerOrAbove,
-} from '../lib/permissions';
+import { canAccessTab } from '../lib/permissions';
 
 export const Sidebar: React.FC = () => {
   const { activeTab, setActiveTab, currentUser, summary, cart, isPlatformAdminUnlocked, activeCashSession } = useApp();
   const [isCollapsed, setIsCollapsed] = useState(false);
 
-  const canDashboard = isManagerOrOwner(currentUser);
-  const canSettings = canAccessSettings(currentUser);
-  const isStockManager = isStockManagerOrAbove(currentUser);
+  const allow = (tab: Parameters<typeof canAccessTab>[1]) =>
+    canAccessTab(currentUser, tab, isPlatformAdminUnlocked);
 
   const navItems = [
     {
@@ -51,7 +46,7 @@ export const Sidebar: React.FC = () => {
       icon: ShoppingCart,
       badge: cart.length > 0 ? `${cart.reduce((a, b) => a + b.quantity, 0)}` : null,
       badgeColor: 'bg-blue-600 text-white',
-      allowed: true,
+      allowed: allow('pos'),
     },
     {
       id: 'assistant' as const,
@@ -59,7 +54,7 @@ export const Sidebar: React.FC = () => {
       icon: Bot,
       badge: 'Chat',
       badgeColor: 'bg-indigo-600 text-white font-bold text-[10px]',
-      allowed: true,
+      allowed: allow('assistant'),
     },
     {
       id: 'customer_display' as const,
@@ -67,7 +62,7 @@ export const Sidebar: React.FC = () => {
       icon: Tv,
       badge: 'Live',
       badgeColor: 'bg-indigo-500 text-white font-bold text-[10px]',
-      allowed: true,
+      allowed: allow('customer_display'),
     },
     {
       id: 'cash_register' as const,
@@ -75,14 +70,14 @@ export const Sidebar: React.FC = () => {
       icon: Vault,
       badge: activeCashSession ? 'Ouverte' : null,
       badgeColor: 'bg-emerald-500 text-slate-950 font-bold text-[10px]',
-      allowed: true,
+      allowed: allow('cash_register'),
     },
     {
       id: 'products' as const,
       label: 'Catalogue Articles',
       icon: Package,
       badge: null,
-      allowed: true,
+      allowed: allow('products'),
     },
     {
       id: 'stock' as const,
@@ -90,7 +85,7 @@ export const Sidebar: React.FC = () => {
       icon: Layers,
       badge: summary.lowStockCount + summary.outOfStockCount > 0 ? `${summary.lowStockCount + summary.outOfStockCount}` : null,
       badgeColor: 'bg-red-500 text-white',
-      allowed: isStockManager,
+      allowed: allow('stock'),
     },
     {
       id: 'expiry' as const,
@@ -98,21 +93,21 @@ export const Sidebar: React.FC = () => {
       icon: CalendarClock,
       badge: summary.expiringProductsCount > 0 ? `${summary.expiringProductsCount}` : null,
       badgeColor: 'bg-amber-500 text-slate-950 font-bold',
-      allowed: isStockManager,
+      allowed: allow('expiry'),
     },
     {
       id: 'proformas' as const,
       label: 'Devis & Proforma',
       icon: FileSpreadsheet,
       badge: null,
-      allowed: true,
+      allowed: allow('proformas'),
     },
     {
       id: 'invoices' as const,
       label: 'Facturation Client',
       icon: FileText,
       badge: null,
-      allowed: true,
+      allowed: allow('invoices'),
     },
     {
       id: 'avoirs' as const,
@@ -120,14 +115,14 @@ export const Sidebar: React.FC = () => {
       icon: Ticket,
       badge: (summary.countAvoirsActifs && summary.countAvoirsActifs > 0) ? `${summary.countAvoirsActifs}` : null,
       badgeColor: 'bg-emerald-500 text-slate-950 font-bold',
-      allowed: true,
+      allowed: allow('avoirs'),
     },
     {
       id: 'labels' as const,
       label: 'Étiquettes Code-barres',
       icon: Barcode,
       badge: null,
-      allowed: isStockManager,
+      allowed: allow('labels'),
     },
     {
       id: 'customers' as const,
@@ -135,14 +130,14 @@ export const Sidebar: React.FC = () => {
       icon: Users,
       badge: summary.totalPendingDebts > 0 ? `${(summary.totalPendingDebts / 1000).toFixed(0)}k` : null,
       badgeColor: 'bg-amber-500 text-slate-950 font-bold',
-      allowed: true,
+      allowed: allow('customers'),
     },
     {
       id: 'expenses' as const,
       label: 'Dépenses & Charges',
       icon: Receipt,
       badge: null,
-      allowed: true,
+      allowed: allow('expenses'),
     },
     {
       id: 'dashboard' as const,
@@ -150,14 +145,14 @@ export const Sidebar: React.FC = () => {
       icon: TrendingUp,
       badge: 'Live',
       badgeColor: 'bg-red-600 text-white font-black text-[10px] uppercase tracking-wider',
-      allowed: canDashboard,
+      allowed: allow('dashboard'),
     },
     {
       id: 'settings' as const,
       label: 'Paramètres & Équipe',
       icon: Settings,
       badge: null,
-      allowed: canSettings,
+      allowed: allow('settings'),
     },
     {
       id: 'admin' as const,
@@ -165,7 +160,7 @@ export const Sidebar: React.FC = () => {
       icon: ShieldCheck,
       badge: 'Maître',
       badgeColor: 'bg-blue-500 text-white font-bold',
-      allowed: isPlatformAdminUnlocked,
+      allowed: allow('admin'),
     },
   ];
 
@@ -291,7 +286,7 @@ export const Sidebar: React.FC = () => {
       </div>
 
       {/* Low stock alert box at bottom of sidebar */}
-      {!isCollapsed && (summary.lowStockCount > 0 || summary.outOfStockCount > 0) && (
+      {!isCollapsed && allow('stock') && (summary.lowStockCount > 0 || summary.outOfStockCount > 0) && (
         <div className="mt-4 w-full">
           <div 
             onClick={() => setActiveTab('stock')}
@@ -310,7 +305,7 @@ export const Sidebar: React.FC = () => {
         </div>
       )}
 
-      {isCollapsed && (summary.lowStockCount > 0 || summary.outOfStockCount > 0) && (
+      {isCollapsed && allow('stock') && (summary.lowStockCount > 0 || summary.outOfStockCount > 0) && (
         <div className="mt-4 w-full flex justify-center">
           <button 
             onClick={() => setActiveTab('stock')} 

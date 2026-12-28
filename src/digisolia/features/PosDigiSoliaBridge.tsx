@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { NavigationTab } from '../../types';
 import { DigiSoliaProvider } from '../hooks/useDigiSolia';
 import { DigiSoliaHostAdapter } from '../types';
+import { canAccessTab, getRoleLabel } from '../../lib/permissions';
 
 interface PosDigiSoliaBridgeProps {
   children: React.ReactNode;
@@ -33,16 +34,8 @@ export const PosDigiSoliaBridge: React.FC<PosDigiSoliaBridgeProps> = ({ children
     const firstName = parts[0] || 'Utilisateur';
     const lastName = parts.slice(1).join(' ');
 
-    const roleLabel =
-      currentUser.role === 'owner'
-        ? 'Propriétaire'
-        : currentUser.role === 'manager'
-          ? 'Gérant'
-          : currentUser.role === 'cashier'
-            ? 'Caissier'
-            : currentUser.role === 'stock_manager'
-              ? 'Gestionnaire Stock'
-              : 'Administrateur';
+    const roleLabel = getRoleLabel(currentUser.role);
+    const allow = (tab: NavigationTab) => canAccessTab(currentUser, tab, isPlatformAdminUnlocked);
 
     return {
       appId: 'digisolia-pos',
@@ -65,17 +58,18 @@ export const PosDigiSoliaBridge: React.FC<PosDigiSoliaBridgeProps> = ({ children
       pendingBusinessSyncCount: pendingSyncCount,
       lastSyncedAt,
       shortcuts: [
-        {
-          id: 'sc-pos',
-          label: 'Caisse & Vente',
-          description: 'Encaisser rapidement ou lancer une Vente Express.',
-          tabId: 'pos',
-          accent: 'primary',
-        },
-        ...(currentUser.role === 'owner' ||
-        currentUser.role === 'admin' ||
-        currentUser.role === 'manager' ||
-        currentUser.role === 'stock_manager'
+        ...(allow('pos')
+          ? [
+              {
+                id: 'sc-pos',
+                label: 'Caisse & Vente',
+                description: 'Encaisser rapidement ou lancer une Vente Express.',
+                tabId: 'pos',
+                accent: 'primary' as const,
+              },
+            ]
+          : []),
+        ...(allow('stock')
           ? [
               {
                 id: 'sc-stock',
@@ -85,18 +79,18 @@ export const PosDigiSoliaBridge: React.FC<PosDigiSoliaBridgeProps> = ({ children
                 accent: 'secondary' as const,
               },
             ]
-          : [
-              {
-                id: 'sc-cash',
-                label: 'Clôture Caisse (Z)',
-                description: 'Ouvrir, suivre et clôturer votre session de caisse.',
-                tabId: 'cash_register',
-                accent: 'secondary' as const,
-              },
-            ]),
-        ...(currentUser.role === 'owner' ||
-        currentUser.role === 'admin' ||
-        currentUser.role === 'manager'
+          : allow('cash_register')
+            ? [
+                {
+                  id: 'sc-cash',
+                  label: 'Clôture Caisse (Z)',
+                  description: 'Ouvrir, suivre et clôturer votre session de caisse.',
+                  tabId: 'cash_register',
+                  accent: 'secondary' as const,
+                },
+              ]
+            : []),
+        ...(allow('dashboard')
           ? [
               {
                 id: 'sc-dashboard',
@@ -115,13 +109,17 @@ export const PosDigiSoliaBridge: React.FC<PosDigiSoliaBridgeProps> = ({ children
                 accent: 'emerald' as const,
               },
             ]),
-        {
-          id: 'sc-customers',
-          label: 'Clients & Crédits',
-          description: 'Gérer les comptes clients, fidélité et recouvrements.',
-          tabId: 'customers',
-          accent: 'amber',
-        },
+        ...(allow('customers')
+          ? [
+              {
+                id: 'sc-customers',
+                label: 'Clients & Crédits',
+                description: 'Gérer les comptes clients, fidélité et recouvrements.',
+                tabId: 'customers',
+                accent: 'amber' as const,
+              },
+            ]
+          : []),
       ],
       usefulTips: [
         'Astuce caisse : utilisez le bouton « Vente Express » pour encaisser vos articles populaires en un clic sans passer par le panier complet.',

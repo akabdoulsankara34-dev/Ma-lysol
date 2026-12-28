@@ -29,7 +29,7 @@ import {
   InventoryScope
 } from '../types';
 import { computeInventorySummary } from '../lib/inventoryReport';
-import { isOwnerRole } from '../lib/permissions';
+import { canAccessTab, getDefaultTabForUser, isOwnerRole } from '../lib/permissions';
 import { 
   initialBusinesses,
   initialBusiness, 
@@ -481,8 +481,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeTab, setActiveTabRaw] = useState<NavigationTab>('pos');
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState<boolean>(false);
 
+  const currentUserRef = useRef<AppUser>(currentUser);
+  currentUserRef.current = currentUser;
+  const isPlatformAdminUnlockedRef = useRef<boolean>(false);
+
   const setActiveTab = useCallback((tab: NavigationTab) => {
-    setActiveTabRaw(tab);
+    const user = currentUserRef.current;
+    const target = canAccessTab(user, tab, isPlatformAdminUnlockedRef.current)
+      ? tab
+      : getDefaultTabForUser(user);
+    setActiveTabRaw(target);
     setIsMobileDrawerOpen(false);
   }, []);
 
@@ -586,6 +594,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Platform Admin state
   const [isPlatformAdminUnlocked, setIsPlatformAdminUnlocked] = useState<boolean>(false);
+  isPlatformAdminUnlockedRef.current = isPlatformAdminUnlocked;
   const [showAdminPinModal, setShowAdminPinModal] = useState<boolean>(false);
   const logoClicksRef = React.useRef<{ count: number; timer: NodeJS.Timeout | null }>({ count: 0, timer: null });
 
@@ -734,14 +743,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsUserAuthenticated(true);
       setUserToSwitchWithPin(null);
 
-      // Route according to role
-      if (user.role === 'cashier') {
-        setActiveTabRaw('pos');
-      } else if (user.role === 'stock_manager') {
-        setActiveTabRaw('stock');
-      } else {
-        setActiveTabRaw('dashboard');
-      }
+      // Route according to role and permissions
+      setActiveTabRaw(getDefaultTabForUser(user));
 
       try {
         soundEffects.playSaleChime();
@@ -880,6 +883,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (found && found.active) {
       setCurrentUser(found);
       setUserToSwitchWithPin(null);
+      setActiveTabRaw(prev =>
+        canAccessTab(found, prev, isPlatformAdminUnlockedRef.current)
+          ? prev
+          : getDefaultTabForUser(found)
+      );
     }
   };
 

@@ -39,9 +39,8 @@ import {
   useDigiSolia,
 } from './digisolia';
 import {
-  canAccessSettings,
-  isManagerOrOwner,
-  isStockManagerOrAbove,
+  canAccessTab,
+  getDefaultTabForUser,
 } from './lib/permissions';
 
 const MainLayout: React.FC = () => {
@@ -90,9 +89,24 @@ const MainLayout: React.FC = () => {
     );
   }
 
-  const canSettings = canAccessSettings(currentUser);
-  const isManager = isManagerOrOwner(currentUser);
-  const isStockManager = isStockManagerOrAbove(currentUser);
+  const allow = (tab: typeof activeTab) => canAccessTab(currentUser, tab, isPlatformAdminUnlocked);
+  const defaultTab = getDefaultTabForUser(currentUser);
+  const renderFallback = () => {
+    switch (defaultTab) {
+      case 'dashboard':
+        return <DashboardView />;
+      case 'stock':
+        return <StockView />;
+      case 'customers':
+        return <CustomersView />;
+      case 'expenses':
+        return <ExpensesView />;
+      case 'products':
+        return <ProductsView />;
+      default:
+        return <PosView />;
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col text-slate-900 dark:text-slate-100 font-sans antialiased selection:bg-blue-600 selection:text-white">
@@ -107,30 +121,32 @@ const MainLayout: React.FC = () => {
         <main className="flex-1 overflow-y-auto pb-20 lg:pb-0 bg-slate-50 dark:bg-slate-950">
           <ErrorBoundary 
             fallbackTitle="Interruption d'affichage sur cette page"
-            onReset={() => setActiveTab('pos')}
+            onReset={() => setActiveTab(defaultTab)}
           >
-            {activeTab === 'pos' && <PosView />}
+            {activeTab === 'pos' && (allow('pos') ? <PosView /> : renderFallback())}
             {activeTab === 'assistant' && <GeminiAssistantView />}
-            {activeTab === 'cash_register' && <CashRegisterView />}
+            {activeTab === 'cash_register' && (allow('cash_register') ? <CashRegisterView /> : renderFallback())}
             {activeTab === 'products' && <ProductsView />}
-            {activeTab === 'stock' && (isStockManager ? <StockView /> : <PosView />)}
-            {activeTab === 'expiry' && (isStockManager ? <ExpiryManagementView /> : <PosView />)}
-            {activeTab === 'proformas' && <ProformaInvoicesView />}
-            {activeTab === 'invoices' && <InvoicesView />}
-            {activeTab === 'avoirs' && <AvoirsView />}
-            {activeTab === 'labels' && (isStockManager ? <BarcodeLabelsView /> : <PosView />)}
-            {activeTab === 'customers' && <CustomersView />}
-            {activeTab === 'expenses' && <ExpensesView />}
-            {activeTab === 'dashboard' && (isManager ? <DashboardView /> : <PosView />)}
-            {activeTab === 'settings' && (canSettings ? <SettingsView /> : <PosView />)}
+            {activeTab === 'stock' && (allow('stock') ? <StockView /> : renderFallback())}
+            {activeTab === 'expiry' && (allow('expiry') ? <ExpiryManagementView /> : renderFallback())}
+            {activeTab === 'proformas' && (allow('proformas') ? <ProformaInvoicesView /> : renderFallback())}
+            {activeTab === 'invoices' && (allow('invoices') ? <InvoicesView /> : renderFallback())}
+            {activeTab === 'avoirs' && (allow('avoirs') ? <AvoirsView /> : renderFallback())}
+            {activeTab === 'labels' && (allow('labels') ? <BarcodeLabelsView /> : renderFallback())}
+            {activeTab === 'customers' && (allow('customers') ? <CustomersView /> : renderFallback())}
+            {activeTab === 'expenses' && (allow('expenses') ? <ExpensesView /> : renderFallback())}
+            {activeTab === 'dashboard' && (allow('dashboard') ? <DashboardView /> : renderFallback())}
+            {activeTab === 'settings' && (allow('settings') ? <SettingsView /> : renderFallback())}
             {activeTab === 'customer_display' && (
-              <CustomerDisplayView 
-                isStandaloneWindow={false} 
-                onBackToPos={() => setActiveTab('pos')} 
-              />
+              allow('customer_display') ? (
+                <CustomerDisplayView 
+                  isStandaloneWindow={false} 
+                  onBackToPos={() => setActiveTab(defaultTab)} 
+                />
+              ) : renderFallback()
             )}
             {activeTab === 'how_to_use' && <HowToUseView />}
-            {activeTab === 'admin' && (isPlatformAdminUnlocked ? <PlatformAdminView /> : <PosView />)}
+            {activeTab === 'admin' && (isPlatformAdminUnlocked ? <PlatformAdminView /> : renderFallback())}
 
             {/* Modules transversaux DIGISOLIA APP FRAMEWORK */}
             {activeTab === 'daf_home' && <DafHomeView />}

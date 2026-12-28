@@ -20,9 +20,23 @@ import {
   Eye,
   EyeOff,
   Copy,
-  MessageSquare
+  MessageSquare,
+  Sliders
 } from 'lucide-react';
-import { canManageTeam, isOwnerRole } from '../../lib/permissions';
+import {
+  canManageTeam,
+  getDefaultPermissionsForRole,
+  getEffectivePermissions,
+  isOwnerRole,
+} from '../../lib/permissions';
+
+const PERMISSION_ITEMS: { key: keyof UserPermissions; label: string }[] = [
+  { key: 'canAccessPos', label: 'Caisse, Factures & Avoirs' },
+  { key: 'canAccessStock', label: 'Stocks, DLC & Étiquettes' },
+  { key: 'canAccessCustomers', label: 'Clients & Crédits' },
+  { key: 'canAccessExpenses', label: 'Dépenses & Charges' },
+  { key: 'canGiveDiscount', label: 'Autoriser les remises' },
+];
 
 export const TeamAccessManager: React.FC = () => {
   const { 
@@ -65,49 +79,34 @@ export const TeamAccessManager: React.FC = () => {
   const isCurrentUserOwner = isOwnerRole(currentUser);
   const isOwner = canManageTeam(currentUser);
 
+  const [editRole, setEditRole] = useState<UserRole>('cashier');
+  const [editPermissions, setEditPermissions] = useState<Required<UserPermissions>>(
+    getDefaultPermissionsForRole('cashier')
+  );
+
   const handleRoleChange = (newRole: UserRole) => {
     setRole(newRole);
-    if (newRole === 'manager') {
-      setPermissions({
-        canAccessPos: true,
-        canAccessStock: true,
-        canAccessCustomers: true,
-        canAccessExpenses: true,
-        canAccessReports: true,
-        canGiveDiscount: true,
-        canManageUsers: false,
-      });
-    } else if (newRole === 'cashier') {
-      setPermissions({
-        canAccessPos: true,
-        canAccessStock: false,
-        canAccessCustomers: true,
-        canAccessExpenses: false,
-        canAccessReports: false,
-        canGiveDiscount: false,
-        canManageUsers: false,
-      });
-    } else if (newRole === 'stock_manager') {
-      setPermissions({
-        canAccessPos: false,
-        canAccessStock: true,
-        canAccessCustomers: false,
-        canAccessExpenses: false,
-        canAccessReports: false,
-        canGiveDiscount: false,
-        canManageUsers: false,
-      });
-    } else if (newRole === 'owner') {
-      setPermissions({
-        canAccessPos: true,
-        canAccessStock: true,
-        canAccessCustomers: true,
-        canAccessExpenses: true,
-        canAccessReports: true,
-        canGiveDiscount: true,
-        canManageUsers: true,
-      });
-    }
+    setPermissions(getDefaultPermissionsForRole(newRole));
+  };
+
+  const openEditPermissions = (user: AppUser) => {
+    setEditingUser(user);
+    setEditRole(user.role);
+    setEditPermissions(getEffectivePermissions(user));
+  };
+
+  const handleSavePermissions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    await updateUser(editingUser.id, {
+      role: editRole,
+      permissions: {
+        ...editPermissions,
+        canManageUsers: isOwnerRole({ ...editingUser, role: editRole }),
+      },
+    });
+    showSuccessNotification(`Accès de ${editingUser.name} mis à jour !`);
+    setEditingUser(null);
   };
 
   const handleCreateUser = async (e: React.FormEvent) => {
@@ -300,41 +299,75 @@ export const TeamAccessManager: React.FC = () => {
               </div>
 
               {/* Permissions summary */}
-              <div className="mt-3 text-[11px] text-slate-500 bg-slate-50 p-2.5 rounded-xl space-y-1">
-                <div className="flex items-center justify-between">
-                  <span>Accès Caisse POS :</span>
-                  <span className={user.permissions?.canAccessPos !== false ? 'text-emerald-700 font-bold' : 'text-slate-400'}>
-                    {user.permissions?.canAccessPos !== false ? 'Autorisé' : 'Non'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>Bénéfices & Rapports :</span>
-                  <span className={user.role === 'owner' || user.role === 'manager' ? 'text-purple-700 font-bold' : 'text-slate-400'}>
-                    {user.role === 'owner' || user.role === 'manager' ? 'Visible' : 'Masqué (Sécurisé)'}
-                  </span>
-                </div>
-              </div>
+              {(() => {
+                const eff = getEffectivePermissions(user);
+                return (
+                  <div className="mt-3 text-[11px] text-slate-600 bg-slate-50 p-2.5 rounded-xl space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span>Caisse & Factures :</span>
+                      <span className={eff.canAccessPos ? 'text-emerald-700 font-bold' : 'text-slate-400'}>
+                        {eff.canAccessPos ? 'Autorisé' : 'Bloqué'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span>Stocks & DLC :</span>
+                      <span className={eff.canAccessStock ? 'text-indigo-700 font-bold' : 'text-slate-400'}>
+                        {eff.canAccessStock ? 'Autorisé' : 'Bloqué'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span>Clients & Crédits :</span>
+                      <span className={eff.canAccessCustomers ? 'text-blue-700 font-bold' : 'text-slate-400'}>
+                        {eff.canAccessCustomers ? 'Autorisé' : 'Bloqué'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span>Dépenses :</span>
+                      <span className={eff.canAccessExpenses ? 'text-amber-700 font-bold' : 'text-slate-400'}>
+                        {eff.canAccessExpenses ? 'Autorisé' : 'Bloqué'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span>Bénéfices & Rapports :</span>
+                      <span className={eff.canAccessReports ? 'text-purple-700 font-bold' : 'text-slate-400'}>
+                        {eff.canAccessReports ? 'Visible' : 'Masqué'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Bottom Actions for Owner / Authorized Team Manager */}
             {isOwner && (isCurrentUserOwner || !isOwnerRole(user)) && (
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-1 text-xs">
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 flex-wrap">
                   <button
                     onClick={() => {
                       setShowPinModal(user);
                       setNewPin(user.pin || '');
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold transition flex items-center gap-1 text-[11px]"
+                    className="px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold transition flex items-center gap-1 text-[11px] cursor-pointer"
                     title="Changer le code PIN"
                   >
                     <Key className="h-3 w-3" />
-                    <span>Modifier PIN</span>
+                    <span>PIN</span>
                   </button>
+
+                  {!isOwnerRole(user) && (
+                    <button
+                      onClick={() => openEditPermissions(user)}
+                      className="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold transition flex items-center gap-1 text-[11px] cursor-pointer"
+                      title="Modifier le rôle et les accès"
+                    >
+                      <Sliders className="h-3 w-3" />
+                      <span>Accès</span>
+                    </button>
+                  )}
 
                   <button
                     onClick={() => setShowShareModal(user)}
-                    className="p-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition"
+                    className="p-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer"
                     title="Partager les identifiants d'accès"
                   >
                     <Share2 className="h-3.5 w-3.5" />
@@ -459,6 +492,30 @@ export const TeamAccessManager: React.FC = () => {
                     Stock
                   </button>
                 </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">
+                  Fonctionnalités autorisées
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  {PERMISSION_ITEMS.map(({ key, label }) => (
+                    <label key={key} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(permissions[key])}
+                        onChange={(e) =>
+                          setPermissions(prev => ({ ...prev, [key]: e.target.checked }))
+                        }
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span className="font-medium">{label}</span>
+                    </label>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-500 mt-1">
+                  « Tableau de Bord » et « Paramètres &amp; Équipe » restent strictement réservés au Propriétaire.
+                </p>
               </div>
 
               <div>
@@ -612,6 +669,105 @@ export const TeamAccessManager: React.FC = () => {
                 <span>Envoyer WhatsApp</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Modal: Modifier Rôle & Accès */}
+      {editingUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-4">
+              <div className="flex items-center space-x-2">
+                <div className="h-9 w-9 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                  <Sliders className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Rôle &amp; Accès — {editingUser.name}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Définissez précisément les modules visibles pour ce compte.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setEditingUser(null)}
+                className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePermissions} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">
+                  Rôle principal
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['cashier', 'manager', 'stock_manager'] as UserRole[]).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => {
+                        setEditRole(r);
+                        setEditPermissions(getDefaultPermissionsForRole(r));
+                      }}
+                      className={`p-2.5 rounded-xl border text-center font-bold transition cursor-pointer ${
+                        editRole === r
+                          ? r === 'manager'
+                            ? 'border-purple-600 bg-purple-50 text-purple-900 shadow-xs'
+                            : r === 'stock_manager'
+                              ? 'border-indigo-600 bg-indigo-50 text-indigo-900 shadow-xs'
+                              : 'border-blue-600 bg-blue-50 text-blue-900 shadow-xs'
+                          : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {r === 'cashier' ? 'Caissier / Vendeur' : r === 'manager' ? 'Gérant / Manager' : 'Stock'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">
+                  Fonctionnalités autorisées
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  {PERMISSION_ITEMS.map(({ key, label }) => (
+                    <label key={key} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editPermissions[key])}
+                        onChange={(e) =>
+                          setEditPermissions(prev => ({ ...prev, [key]: e.target.checked }))
+                        }
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span className="font-medium">{label}</span>
+                    </label>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-500 mt-1">
+                  « Tableau de Bord » et « Paramètres &amp; Équipe » restent strictement réservés au Propriétaire.
+                </p>
+              </div>
+
+              <div className="pt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingUser(null)}
+                  className="flex-1 py-2.5 bg-slate-100 text-slate-700 font-bold rounded-xl hover:bg-slate-200 transition cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition shadow-xs cursor-pointer"
+                >
+                  Enregistrer les Accès
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

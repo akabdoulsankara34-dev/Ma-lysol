@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { useDigiSolia } from '../digisolia';
 import { PWAInstallButton } from './common/PWAInstallButton';
-import { canAccessSettings, getRoleLabel } from '../lib/permissions';
+import { canAccessSettings, canAccessTab, getRoleLabel } from '../lib/permissions';
 
 export const Navbar: React.FC = () => {
   const { 
@@ -87,6 +87,7 @@ export const Navbar: React.FC = () => {
 
   const unreadNotifs = notifications.filter(n => !n.read);
   const canSettings = canAccessSettings(currentUser);
+  const canPos = canAccessTab(currentUser, 'pos', isPlatformAdminUnlocked);
 
   const getRoleBadge = (role: string) => {
     const label = getRoleLabel(role);
@@ -251,7 +252,9 @@ export const Navbar: React.FC = () => {
                           key={notif.id}
                           onClick={() => {
                             markNotificationAsRead(notif.id);
-                            if (notif.linkTab) setActiveTab(notif.linkTab);
+                            if (notif.linkTab && canAccessTab(currentUser, notif.linkTab, isPlatformAdminUnlocked)) {
+                              setActiveTab(notif.linkTab);
+                            }
                             setShowNotifDropdown(false);
                           }}
                           className={`p-3 text-xs cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/80 flex items-start space-x-3 ${
@@ -277,19 +280,21 @@ export const Navbar: React.FC = () => {
             </div>
 
             {/* Quick POS CTA for desktop */}
-            <button
-              id="nav-quick-pos-btn"
-              onClick={() => setActiveTab('pos')}
-              className="hidden sm:inline-flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white px-3.5 py-2 rounded-lg text-sm font-semibold shadow-xs transition-all cursor-pointer"
-            >
-              <PlusCircle className="h-4 w-4" />
-              <span>Caisse Vente</span>
-              {cart.length > 0 && (
-                <span className="ml-1 bg-blue-800 text-white text-xs px-1.5 py-0.5 rounded-full">
-                  {cart.reduce((a, b) => a + b.quantity, 0)}
-                </span>
-              )}
-            </button>
+            {canPos && (
+              <button
+                id="nav-quick-pos-btn"
+                onClick={() => setActiveTab('pos')}
+                className="hidden sm:inline-flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white px-3.5 py-2 rounded-lg text-sm font-semibold shadow-xs transition-all cursor-pointer"
+              >
+                <PlusCircle className="h-4 w-4" />
+                <span>Caisse Vente</span>
+                {cart.length > 0 && (
+                  <span className="ml-1 bg-blue-800 text-white text-xs px-1.5 py-0.5 rounded-full">
+                    {cart.reduce((a, b) => a + b.quantity, 0)}
+                  </span>
+                )}
+              </button>
+            )}
 
             {/* In-App PWA Install Prompt */}
             <PWAInstallButton variant="navbar" />
@@ -408,23 +413,6 @@ export const Navbar: React.FC = () => {
                   </div>
 
                   <div className="border-t border-slate-100 dark:border-slate-800 mt-1 pt-1 px-1 space-y-1">
-                    {canSettings ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowUserDropdown(false);
-                          setActiveTab('settings');
-                        }}
-                        className="w-full text-left px-3 py-2 rounded-lg text-xs text-blue-700 dark:text-sky-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 flex items-center gap-2 font-bold transition cursor-pointer"
-                      >
-                        <Settings className="h-3.5 w-3.5 text-blue-600 dark:text-sky-400" />
-                        <span>Paramètres & Équipe</span>
-                      </button>
-                    ) : (
-                      <p className="px-3 py-1.5 text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
-                        Profil restreint : sélectionnez un compte Propriétaire ou Gérant ci-dessus pour accéder à <strong>Paramètres & Équipe</strong>.
-                      </p>
-                    )}
                     <button
                       type="button"
                       onClick={() => {

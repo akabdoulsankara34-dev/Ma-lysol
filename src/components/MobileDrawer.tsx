@@ -37,10 +37,8 @@ import {
 } from 'lucide-react';
 import { NavigationTab } from '../types';
 import {
-  canAccessSettings,
+  canAccessTab,
   getRoleLabel,
-  isManagerOrOwner,
-  isStockManagerOrAbove,
 } from '../lib/permissions';
 
 export const MobileDrawer: React.FC = () => {
@@ -66,9 +64,7 @@ export const MobileDrawer: React.FC = () => {
 
   if (!isMobileDrawerOpen) return null;
 
-  const canDashboard = isManagerOrOwner(currentUser);
-  const canSettings = canAccessSettings(currentUser);
-  const isStockManager = isStockManagerOrAbove(currentUser);
+  const allow = (tab: NavigationTab) => canAccessTab(currentUser, tab, isPlatformAdminUnlocked);
 
   interface DrawerItem {
     id: NavigationTab;
@@ -94,7 +90,7 @@ export const MobileDrawer: React.FC = () => {
           icon: ShoppingCart,
           badge: cart.length > 0 ? `${cart.reduce((a, b) => a + b.quantity, 0)}` : null,
           badgeColor: 'bg-blue-600 text-white',
-          allowed: true,
+          allowed: allow('pos'),
         },
         {
           id: 'assistant',
@@ -102,7 +98,7 @@ export const MobileDrawer: React.FC = () => {
           icon: Bot,
           badge: 'Chat',
           badgeColor: 'bg-indigo-600 text-white font-bold',
-          allowed: true,
+          allowed: allow('assistant'),
         },
         {
           id: 'cash_register',
@@ -110,7 +106,7 @@ export const MobileDrawer: React.FC = () => {
           icon: Vault,
           badge: activeCashSession ? 'Ouverte' : null,
           badgeColor: 'bg-emerald-500 text-slate-950 font-bold',
-          allowed: true,
+          allowed: allow('cash_register'),
         },
         {
           id: 'customer_display',
@@ -118,7 +114,7 @@ export const MobileDrawer: React.FC = () => {
           icon: Tv,
           badge: 'Live',
           badgeColor: 'bg-indigo-500 text-white font-bold',
-          allowed: true,
+          allowed: allow('customer_display'),
         },
       ],
     },
@@ -130,7 +126,7 @@ export const MobileDrawer: React.FC = () => {
           label: 'Catalogue Articles',
           icon: Package,
           badge: null,
-          allowed: true,
+          allowed: allow('products'),
         },
         {
           id: 'stock',
@@ -138,7 +134,7 @@ export const MobileDrawer: React.FC = () => {
           icon: Layers,
           badge: summary.lowStockCount + summary.outOfStockCount > 0 ? `${summary.lowStockCount + summary.outOfStockCount}` : null,
           badgeColor: 'bg-red-500 text-white',
-          allowed: isStockManager,
+          allowed: allow('stock'),
         },
         {
           id: 'expiry',
@@ -146,14 +142,14 @@ export const MobileDrawer: React.FC = () => {
           icon: CalendarClock,
           badge: summary.expiringProductsCount > 0 ? `${summary.expiringProductsCount}` : null,
           badgeColor: 'bg-amber-500 text-slate-950 font-bold',
-          allowed: isStockManager,
+          allowed: allow('expiry'),
         },
         {
           id: 'labels',
           label: 'Étiquettes Code-barres',
           icon: Barcode,
           badge: null,
-          allowed: isStockManager,
+          allowed: allow('labels'),
         },
       ],
     },
@@ -165,7 +161,7 @@ export const MobileDrawer: React.FC = () => {
           label: 'Facturation Client',
           icon: FileText,
           badge: null,
-          allowed: true,
+          allowed: allow('invoices'),
         },
         {
           id: 'avoirs',
@@ -173,14 +169,14 @@ export const MobileDrawer: React.FC = () => {
           icon: Ticket,
           badge: (summary.countAvoirsActifs && summary.countAvoirsActifs > 0) ? `${summary.countAvoirsActifs}` : null,
           badgeColor: 'bg-emerald-500 text-slate-950 font-bold',
-          allowed: true,
+          allowed: allow('avoirs'),
         },
         {
           id: 'proformas',
           label: 'Devis & Proformas',
           icon: FileSpreadsheet,
           badge: null,
-          allowed: true,
+          allowed: allow('proformas'),
         },
         {
           id: 'customers',
@@ -188,7 +184,7 @@ export const MobileDrawer: React.FC = () => {
           icon: Users,
           badge: summary.totalPendingDebts > 0 ? `${(summary.totalPendingDebts / 1000).toFixed(0)}k` : null,
           badgeColor: 'bg-amber-500 text-slate-950 font-bold',
-          allowed: true,
+          allowed: allow('customers'),
         },
       ],
     },
@@ -200,7 +196,7 @@ export const MobileDrawer: React.FC = () => {
           label: 'Dépenses & Charges',
           icon: Receipt,
           badge: null,
-          allowed: true,
+          allowed: allow('expenses'),
         },
         {
           id: 'dashboard',
@@ -208,7 +204,7 @@ export const MobileDrawer: React.FC = () => {
           icon: TrendingUp,
           badge: 'Live',
           badgeColor: 'bg-red-600 text-white font-black',
-          allowed: canDashboard,
+          allowed: allow('dashboard'),
         },
       ],
     },
@@ -220,7 +216,7 @@ export const MobileDrawer: React.FC = () => {
           label: 'Paramètres & Équipe',
           icon: Settings,
           badge: null,
-          allowed: canSettings,
+          allowed: allow('settings'),
         },
         {
           id: 'admin',
@@ -228,7 +224,7 @@ export const MobileDrawer: React.FC = () => {
           icon: ShieldCheck,
           badge: 'Maître',
           badgeColor: 'bg-blue-500 text-white font-bold',
-          allowed: isPlatformAdminUnlocked,
+          allowed: allow('admin'),
         },
       ],
     },
