@@ -377,7 +377,8 @@ export const QzTraySettingsCard: React.FC<QzTraySettingsCardProps> = ({ business
           <ol className="list-decimal list-inside space-y-0.5 text-slate-600">
             <li>Installez et lancez <strong>QZ Tray</strong> (son icône apparaît près de l'horloge Windows/Mac).</li>
             <li>Activez l'interrupteur ci-dessus, cliquez sur <strong>Connecter QZ Tray</strong> et choisissez votre imprimante.</li>
-            <li>Lors de la première demande d'autorisation, cochez <strong>« Remember this decision »</strong> pour ne plus avoir à cliquer.</li>
+            <li>Lors de la première demande d'autorisation, cliquez sur <strong>« Allow »</strong> (et cochez <strong>« Remember this decision »</strong> si disponible).</li>
+            <li>Si vous voyez <strong>« Request blocked »</strong> ou <strong>« Connection blocked by client »</strong> : clic droit sur QZ Tray → <strong>Advanced</strong> → <strong>Site Manager</strong> → <strong>Blocked</strong> (supprimez l'entrée puis redémarrez QZ Tray), vérifiez la permission <strong>Accès au réseau local</strong> du navigateur (ou désactivez le bloqueur de pub), et ouvrez l'app dans un onglet direct hors aperçu intégré.</li>
           </ol>
         </div>
       </div>

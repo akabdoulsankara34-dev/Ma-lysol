@@ -46,6 +46,23 @@ function withTimeout<T>(promise: Promise<T>, ms: number, errorMessage: string): 
   });
 }
 
+function formatQzError(err: unknown, fallback: string): string {
+  const raw = String((err as any)?.message || err || '').trim();
+  if (
+    /connection\s+blocked/i.test(raw) ||
+    /blocked\s+by\s+client/i.test(raw)
+  ) {
+    return 'Connexion bloquée (« Connection blocked by client »). 1) Clic droit sur l’icône QZ Tray → Advanced → Site Manager → onglet Blocked, supprimez l’entrée bloquée puis redémarrez QZ Tray. 2) Dans le navigateur (icône à gauche de l’URL), autorisez l’accès au réseau local / appareils locaux et désactivez tout bloqueur de pub pour ce site. 3) Si vous êtes dans l’aperçu intégré, ouvrez l’application dans un nouvel onglet direct.';
+  }
+  if (/request\s+blocked/i.test(raw) || /blocked\s+by\s+user/i.test(raw) || /untrusted|unauthorized|forbidden/i.test(raw)) {
+    return 'Demande bloquée par QZ Tray (« Request blocked »). Faites clic droit sur l’icône QZ Tray près de l’horloge → Advanced → Site Manager → onglet Blocked, supprimez l’entrée bloquée (ou le site), relancez le navigateur, puis cliquez sur « Allow » lors de la prochaine demande.';
+  }
+  if (/unable to establish connection/i.test(raw) || /closed|refused|network/i.test(raw)) {
+    return 'QZ Tray ne répond pas sur cet ordinateur. Installez et lancez QZ Tray (icône près de l’horloge), puis réessayez.';
+  }
+  return raw || fallback;
+}
+
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i++) {
@@ -365,13 +382,7 @@ class QzTrayService {
         try {
           withTimeout(qz.websocket.disconnect(), 1000, 'disconnect timeout').catch(() => {});
         } catch {}
-        const raw = String(err?.message || err || '');
-        if (/Unable to establish connection/i.test(raw) || /closed|refused|network/i.test(raw)) {
-          throw new Error(
-            'QZ Tray ne répond pas sur cet ordinateur. Installez et lancez QZ Tray (icône près de l’horloge), puis réessayez.'
-          );
-        }
-        throw new Error(raw || 'Impossible de se connecter à QZ Tray.');
+        throw new Error(formatQzError(err, 'Impossible de se connecter à QZ Tray.'));
       } finally {
         this.connectPromise = null;
       }
@@ -396,12 +407,16 @@ class QzTrayService {
 
   async listPrinters(): Promise<string[]> {
     await this.connect();
-    const res = await withTimeout(
-      qz.printers.find(),
-      6000,
-      'Délai dépassé lors de la recherche des imprimantes dans QZ Tray. Vérifiez si une fenêtre d’autorisation QZ Tray attend votre validation.'
-    );
-    return Array.isArray(res) ? res : res ? [res] : [];
+    try {
+      const res = await withTimeout(
+        qz.printers.find(),
+        6000,
+        'Délai dépassé lors de la recherche des imprimantes dans QZ Tray. Vérifiez si une fenêtre d’autorisation QZ Tray attend votre validation.'
+      );
+      return Array.isArray(res) ? res : res ? [res] : [];
+    } catch (err) {
+      throw new Error(formatQzError(err, 'Impossible de lister les imprimantes via QZ Tray.'));
+    }
   }
 
   async findDefaultPrinter(): Promise<string | null> {
@@ -442,18 +457,22 @@ class QzTrayService {
     );
     const base64 = uint8ToBase64(encoder.encode());
     const config = qz.configs.create(targetPrinter);
-    await withTimeout(
-      qz.print(config, [
-        {
-          type: 'raw',
-          format: 'command',
-          flavor: 'base64',
-          data: base64,
-        },
-      ]),
-      5000,
-      'Délai dépassé lors de l’envoi du signal d’ouverture tiroir via QZ Tray.'
-    );
+    try {
+      await withTimeout(
+        qz.print(config, [
+          {
+            type: 'raw',
+            format: 'command',
+            flavor: 'base64',
+            data: base64,
+          },
+        ]),
+        5000,
+        'Délai dépassé lors de l’envoi du signal d’ouverture tiroir via QZ Tray.'
+      );
+    } catch (err) {
+      throw new Error(formatQzError(err, 'Échec de l’ouverture du tiroir via QZ Tray.'));
+    }
   }
 
   async printReceipt(
@@ -530,7 +549,7 @@ class QzTrayService {
     } catch (err: any) {
       return {
         success: false,
-        error: err?.message || 'Erreur lors de l’impression via QZ Tray.',
+        error: formatQzError(err, 'Erreur lors de l’impression via QZ Tray.'),
       };
     }
   }
@@ -567,7 +586,7 @@ class QzTrayService {
     } catch (err: any) {
       return {
         success: false,
-        error: err?.message || 'Erreur lors de l’impression de l’avoir via QZ Tray.',
+        error: formatQzError(err, 'Erreur lors de l’impression de l’avoir via QZ Tray.'),
       };
     }
   }
@@ -630,7 +649,7 @@ class QzTrayService {
     } catch (err: any) {
       return {
         success: false,
-        error: err?.message || 'Échec du test QZ Tray.',
+        error: formatQzError(err, 'Échec du test QZ Tray.'),
       };
     }
   }
