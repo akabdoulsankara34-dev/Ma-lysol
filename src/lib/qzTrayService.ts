@@ -281,6 +281,7 @@ function buildTestHtml(business: Business, printerName: string, paperWidth: '80m
 class QzTrayService {
   private settings: QzTraySettings;
   private connectPromise: Promise<void> | null = null;
+  private lastSignError: string | null = null;
   private listeners = new Set<(connected: boolean) => void>();
 
   constructor() {
@@ -304,12 +305,24 @@ class QzTrayService {
     }
   }
 
+  private resolveError(err: unknown, fallback: string): string {
+    const raw = String((err as any)?.message || err || '').trim();
+    if (/failed to sign request/i.test(raw) && this.lastSignError) {
+      return `Échec de la signature serveur QZ Tray : ${this.lastSignError}`;
+    }
+    return formatQzError(err, fallback);
+  }
+
   private configureSecurity() {
     if (typeof window === 'undefined') return;
     try {
       qz.security.setCertificatePromise(
         (resolve, reject) => {
-          this.fetchWithTimeout('/digital-certificate.txt', { cache: 'no-store' }, 10000)
+          this.fetchWithTimeout(
+            '/digital-certificate.txt',
+            { cache: 'no-store', credentials: 'same-origin' },
+            10000
+          )
             .then(async (res) => {
               const text = (await res.text()).trim();
               if (!res.ok) {
@@ -340,10 +353,12 @@ class QzTrayService {
       qz.security.setSignatureAlgorithm?.('SHA512');
 
       qz.security.setSignaturePromise((toSign) => (resolve, reject) => {
+        this.lastSignError = null;
         this.fetchWithTimeout(
           '/api/sign',
           {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
               'Content-Type': 'application/json',
               'X-Requested-With': 'BizPilot-QZ',
@@ -356,7 +371,7 @@ class QzTrayService {
           .then(async (res) => {
             const text = (await res.text()).trim();
             if (!res.ok) {
-              throw new Error(text || 'Échec de la signature serveur QZ Tray (/api/sign).');
+              throw new Error(text || `HTTP ${res.status} lors de la signature serveur (/api/sign).`);
             }
             if (!text) {
               throw new Error('Réponse de signature vide retournée par /api/sign.');
@@ -364,13 +379,12 @@ class QzTrayService {
             resolve(text);
           })
           .catch((err: any) => {
-            reject(
-              new Error(
-                err?.name === 'AbortError'
-                  ? 'Délai dépassé lors de la signature via /api/sign.'
-                  : err?.message || 'Impossible de signer la requête QZ Tray via /api/sign.'
-              )
-            );
+            const msg =
+              err?.name === 'AbortError'
+                ? 'Délai dépassé lors de la signature via /api/sign.'
+                : err?.message || 'Impossible de signer la requête QZ Tray via /api/sign.';
+            this.lastSignError = msg;
+            reject(new Error(msg));
           });
       });
     } catch (err) {
@@ -450,7 +464,7 @@ class QzTrayService {
         try {
           withTimeout(qz.websocket.disconnect(), 1000, 'disconnect timeout').catch(() => {});
         } catch {}
-        throw new Error(formatQzError(err, 'Impossible de se connecter à QZ Tray.'));
+        throw new Error(this.resolveError(err, 'Impossible de se connecter à QZ Tray.'));
       } finally {
         this.connectPromise = null;
       }
@@ -483,7 +497,7 @@ class QzTrayService {
       );
       return Array.isArray(res) ? res : res ? [res] : [];
     } catch (err) {
-      throw new Error(formatQzError(err, 'Impossible de lister les imprimantes via QZ Tray.'));
+      throw new Error(this.resolveError(err, 'Impossible de lister les imprimantes via QZ Tray.'));
     }
   }
 
@@ -539,7 +553,7 @@ class QzTrayService {
         'Délai dépassé lors de l’envoi du signal d’ouverture tiroir via QZ Tray.'
       );
     } catch (err) {
-      throw new Error(formatQzError(err, 'Échec de l’ouverture du tiroir via QZ Tray.'));
+      throw new Error(this.resolveError(err, 'Échec de l’ouverture du tiroir via QZ Tray.'));
     }
   }
 
@@ -617,7 +631,7 @@ class QzTrayService {
     } catch (err: any) {
       return {
         success: false,
-        error: formatQzError(err, 'Erreur lors de l’impression via QZ Tray.'),
+        error: this.resolveError(err, 'Erreur lors de l’impression via QZ Tray.'),
       };
     }
   }
@@ -654,7 +668,7 @@ class QzTrayService {
     } catch (err: any) {
       return {
         success: false,
-        error: formatQzError(err, 'Erreur lors de l’impression de l’avoir via QZ Tray.'),
+        error: this.resolveError(err, 'Erreur lors de l’impression de l’avoir via QZ Tray.'),
       };
     }
   }
@@ -717,7 +731,7 @@ class QzTrayService {
     } catch (err: any) {
       return {
         success: false,
-        error: formatQzError(err, 'Échec du test QZ Tray.'),
+        error: this.resolveError(err, 'Échec du test QZ Tray.'),
       };
     }
   }

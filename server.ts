@@ -255,14 +255,35 @@ async function startServer() {
   }
 
   function isSameOriginRequest(req: Request): boolean {
+    // A custom header cannot be sent cross-origin without explicit CORS preflight headers, which this route does not grant.
+    const requestedWith = req.headers['x-requested-with'];
+    if (requestedWith === 'BizPilot-QZ') {
+      return true;
+    }
+
     const origin = req.headers.origin;
     if (!origin) return true;
+
+    const allowedHosts = new Set<string>();
     const forwardedHost = req.headers['x-forwarded-host'];
-    const hostHeader = (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost) || req.headers.host;
-    if (!hostHeader) return false;
+    if (forwardedHost) {
+      const fh = Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost;
+      allowedHosts.add(String(fh).split(',')[0].trim().toLowerCase());
+    }
+    if (req.headers.host) {
+      allowedHosts.add(String(req.headers.host).split(',')[0].trim().toLowerCase());
+    }
+    if (process.env.APP_URL) {
+      try {
+        allowedHosts.add(new URL(process.env.APP_URL).host.toLowerCase());
+      } catch {
+        // ignore invalid APP_URL
+      }
+    }
+
     try {
       const originHost = new URL(origin).host.toLowerCase();
-      return originHost === String(hostHeader).split(',')[0].trim().toLowerCase();
+      return allowedHosts.has(originHost);
     } catch {
       return false;
     }
