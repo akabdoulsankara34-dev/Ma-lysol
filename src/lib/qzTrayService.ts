@@ -36,6 +36,16 @@ const DEFAULT_QZ_SETTINGS: QzTraySettings = {
   copies: 1,
 };
 
+function withTimeout<T>(promise: Promise<T>, ms: number, errorMessage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(errorMessage)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i++) {
@@ -254,6 +264,7 @@ function buildTestHtml(business: Business, printerName: string, paperWidth: '80m
 class QzTrayService {
   private settings: QzTraySettings;
   private securityConfigured = false;
+  private connectPromise: Promise<void> | null = null;
   private listeners = new Set<(connected: boolean) => void>();
 
   constructor() {
@@ -261,6 +272,7 @@ class QzTrayService {
     this.configureSecurity();
     if (typeof window !== 'undefined' && qz?.websocket?.setClosedCallbacks) {
       qz.websocket.setClosedCallbacks(() => {
+        this.connectPromise = null;
         this.notifyListeners(false);
       });
     }
@@ -271,12 +283,11 @@ class QzTrayService {
     this.securityConfigured = true;
     try {
       // Unsigned mode: lets users approve once in QZ Tray with "Remember this decision".
-      // For production silent-approval across many PCs, configure a server-side signing endpoint.
       qz.security.setCertificatePromise((resolve) => {
-        resolve();
+        resolve('');
       });
       qz.security.setSignaturePromise(() => (resolve) => {
-        resolve();
+        resolve('');
       });
     } catch (err) {
       console.warn('QZ Tray security init notice:', err);
@@ -334,27 +345,50 @@ class QzTrayService {
   async connect(): Promise<void> {
     this.configureSecurity();
     if (this.isConnected()) return;
+    if (this.connectPromise) return this.connectPromise;
 
-    try {
-      await qz.websocket.connect({ retries: 1, delay: 0.5 });
-      this.notifyListeners(true);
-    } catch (err: any) {
-      this.notifyListeners(false);
-      const raw = String(err?.message || err || '');
-      if (/Unable to establish connection/i.test(raw) || /closed|refused|network/i.test(raw)) {
-        throw new Error(
-          'QZ Tray ne répond pas sur cet ordinateur. Installez et lancez QZ Tray (icône près de l’horloge), puis réessayez.'
+    const attempt = (async () => {
+      try {
+        await withTimeout(
+          qz.websocket.connect({
+            host: 'localhost',
+            retries: 0,
+            delay: 0,
+          }),
+          6000,
+          'Connexion à QZ Tray trop longue (délai 6s dépassé). Vérifiez que QZ Tray est bien lancé près de l’horloge et qu’aucune fenêtre d’autorisation n’est cachée.'
         );
+        this.notifyListeners(true);
+      } catch (err: any) {
+        this.notifyListeners(false);
+        // Clean up any stuck CONNECTING socket so future attempts start fresh
+        try {
+          withTimeout(qz.websocket.disconnect(), 1000, 'disconnect timeout').catch(() => {});
+        } catch {}
+        const raw = String(err?.message || err || '');
+        if (/Unable to establish connection/i.test(raw) || /closed|refused|network/i.test(raw)) {
+          throw new Error(
+            'QZ Tray ne répond pas sur cet ordinateur. Installez et lancez QZ Tray (icône près de l’horloge), puis réessayez.'
+          );
+        }
+        throw new Error(raw || 'Impossible de se connecter à QZ Tray.');
+      } finally {
+        this.connectPromise = null;
       }
-      throw new Error(raw || 'Impossible de se connecter à QZ Tray.');
-    }
+    })();
+
+    this.connectPromise = attempt;
+    return attempt;
   }
 
   async disconnect(): Promise<void> {
+    this.connectPromise = null;
     try {
       if (this.isConnected()) {
-        await qz.websocket.disconnect();
+        await withTimeout(qz.websocket.disconnect(), 2000, 'Déconnexion QZ Tray expirée.');
       }
+    } catch {
+      // ignore disconnect errors
     } finally {
       this.notifyListeners(false);
     }
@@ -362,14 +396,22 @@ class QzTrayService {
 
   async listPrinters(): Promise<string[]> {
     await this.connect();
-    const res = await qz.printers.find();
+    const res = await withTimeout(
+      qz.printers.find(),
+      6000,
+      'Délai dépassé lors de la recherche des imprimantes dans QZ Tray. Vérifiez si une fenêtre d’autorisation QZ Tray attend votre validation.'
+    );
     return Array.isArray(res) ? res : res ? [res] : [];
   }
 
   async findDefaultPrinter(): Promise<string | null> {
     await this.connect();
     try {
-      const name = await qz.printers.getDefault();
+      const name = await withTimeout(
+        qz.printers.getDefault(),
+        5000,
+        'Délai dépassé lors de la lecture de l’imprimante par défaut.'
+      );
       return name || null;
     } catch {
       const list = await this.listPrinters();
@@ -400,14 +442,18 @@ class QzTrayService {
     );
     const base64 = uint8ToBase64(encoder.encode());
     const config = qz.configs.create(targetPrinter);
-    await qz.print(config, [
-      {
-        type: 'raw',
-        format: 'command',
-        flavor: 'base64',
-        data: base64,
-      },
-    ]);
+    await withTimeout(
+      qz.print(config, [
+        {
+          type: 'raw',
+          format: 'command',
+          flavor: 'base64',
+          data: base64,
+        },
+      ]),
+      5000,
+      'Délai dépassé lors de l’envoi du signal d’ouverture tiroir via QZ Tray.'
+    );
   }
 
   async printReceipt(
@@ -426,25 +472,20 @@ class QzTrayService {
       if (printMode === 'raw_escpos') {
         const rawBytes = buildEscPosReceiptBytes(sale, business, paperWidth, shouldKick);
         const config = qz.configs.create(targetPrinter, { copies: Math.max(1, copies || 1) });
-        await qz.print(config, [
-          {
-            type: 'raw',
-            format: 'command',
-            flavor: 'base64',
-            data: uint8ToBase64(rawBytes),
-          },
-        ]);
+        await withTimeout(
+          qz.print(config, [
+            {
+              type: 'raw',
+              format: 'command',
+              flavor: 'base64',
+              data: uint8ToBase64(rawBytes),
+            },
+          ]),
+          15000,
+          'Délai dépassé : QZ Tray ne répond pas. Vérifiez qu’une fenêtre d’autorisation n’est pas cachée derrière le navigateur et que l’imprimante est allumée.'
+        );
         drawerKicked = shouldKick;
       } else {
-        if (shouldKick) {
-          try {
-            await this.kickDrawer(targetPrinter);
-            drawerKicked = true;
-          } catch (dErr: any) {
-            drawerError = dErr?.message || String(dErr);
-          }
-        }
-
         const html = stripInteractiveMarkupForSilentHtml(
           generateReceiptHtml(sale, business, { paperWidth, kickDrawer: false })
         );
@@ -456,14 +497,28 @@ class QzTrayService {
           margins: 0,
           scaleContent: true,
         });
-        await qz.print(config, [
-          {
-            type: 'pixel',
-            format: 'html',
-            flavor: 'plain',
-            data: html,
-          },
-        ]);
+        await withTimeout(
+          qz.print(config, [
+            {
+              type: 'pixel',
+              format: 'html',
+              flavor: 'plain',
+              data: html,
+            },
+          ]),
+          15000,
+          'Délai dépassé : QZ Tray n’a pas terminé l’impression HTML (vérifiez la fenêtre d’autorisation QZ Tray ou essayez le mode « ESC/POS brut »).'
+        );
+
+        // Trigger drawer kick AFTER printing so a slow/incompatible drawer pulse never blocks the receipt
+        if (shouldKick) {
+          try {
+            await this.kickDrawer(targetPrinter);
+            drawerKicked = true;
+          } catch (dErr: any) {
+            drawerError = dErr?.message || String(dErr);
+          }
+        }
       }
 
       return {
@@ -496,14 +551,18 @@ class QzTrayService {
         margins: 0,
         scaleContent: true,
       });
-      await qz.print(config, [
-        {
-          type: 'pixel',
-          format: 'html',
-          flavor: 'plain',
-          data: html,
-        },
-      ]);
+      await withTimeout(
+        qz.print(config, [
+          {
+            type: 'pixel',
+            format: 'html',
+            flavor: 'plain',
+            data: html,
+          },
+        ]),
+        15000,
+        'Délai dépassé : QZ Tray n’a pas terminé l’impression de l’avoir.'
+      );
       return { success: true, printerName: targetPrinter };
     } catch (err: any) {
       return {
@@ -533,14 +592,18 @@ class QzTrayService {
           .cut();
 
         const config = qz.configs.create(targetPrinter);
-        await qz.print(config, [
-          {
-            type: 'raw',
-            format: 'command',
-            flavor: 'base64',
-            data: uint8ToBase64(encoder.encode()),
-          },
-        ]);
+        await withTimeout(
+          qz.print(config, [
+            {
+              type: 'raw',
+              format: 'command',
+              flavor: 'base64',
+              data: uint8ToBase64(encoder.encode()),
+            },
+          ]),
+          15000,
+          'Délai dépassé lors du test ESC/POS QZ Tray. Vérifiez si une fenêtre d’autorisation QZ Tray est ouverte derrière le navigateur.'
+        );
       } else {
         const widthMm = paperWidth === '58mm' ? 58 : 80;
         const config = qz.configs.create(targetPrinter, {
@@ -549,14 +612,18 @@ class QzTrayService {
           margins: 0,
           scaleContent: true,
         });
-        await qz.print(config, [
-          {
-            type: 'pixel',
-            format: 'html',
-            flavor: 'plain',
-            data: buildTestHtml(business, targetPrinter, paperWidth),
-          },
-        ]);
+        await withTimeout(
+          qz.print(config, [
+            {
+              type: 'pixel',
+              format: 'html',
+              flavor: 'plain',
+              data: buildTestHtml(business, targetPrinter, paperWidth),
+            },
+          ]),
+          15000,
+          'Délai dépassé lors du test HTML QZ Tray. Vérifiez la fenêtre d’autorisation QZ Tray ou passez en mode « ESC/POS brut ».'
+        );
       }
 
       return { success: true, printerName: targetPrinter };

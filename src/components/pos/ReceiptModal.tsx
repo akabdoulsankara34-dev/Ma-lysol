@@ -61,6 +61,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
   const [isAvoirPrinting, setIsAvoirPrinting] = useState(false);
 
   const hasAutoPrintedRef = React.useRef(false);
+  const isPrintingRef = React.useRef(false);
+  const isAvoirPrintingRef = React.useRef(false);
 
   // Fast Pre-warm: Silently prepare Bluetooth connection in background while receipt is viewed
   useEffect(() => {
@@ -135,6 +137,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
 
   // Robust universal print handler (Thermal POS-80 / POS-58 / Standard / PDF / Pilote USB)
   const handlePrint = async () => {
+    if (isPrintingRef.current) return;
+    isPrintingRef.current = true;
     setIsPrinting(true);
     setPrintFallback(null);
     try {
@@ -144,7 +148,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
       const allowDrawerByPayment = !drawerSettings.openOnlyOnCashOrSplit || isCashOrSplit;
 
       // 0. Priority: Silent Desktop Printing via QZ Tray (no browser print dialog)
+      let qzFallbackNotice: string | null = null;
       if (qzSettings.enabled) {
+        setBleStatus({ type: 'info', message: 'Envoi du ticket vers QZ Tray...' });
         const shouldQzKick =
           autoOpenDrawerOnPrint && qzSettings.kickDrawerOnPrint && allowDrawerByPayment;
         const qzRes = await qzTrayService.printReceipt(sale, business, {
@@ -155,9 +161,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
             type: 'success',
             message: qzRes.drawerKicked
               ? `Ticket imprimé sans dialogue (${qzRes.printerName}) & tiroir ouvert !`
-              : `Ticket imprimé sans dialogue sur « ${qzRes.printerName} » !`,
+              : qzRes.drawerError
+                ? `Ticket imprimé (${qzRes.printerName}), mais tiroir non ouvert : ${qzRes.drawerError}`
+                : `Ticket imprimé sans dialogue sur « ${qzRes.printerName} » !`,
           });
-          setTimeout(() => setBleStatus(null), 3500);
+          setTimeout(() => setBleStatus(null), qzRes.drawerError ? 6000 : 3500);
           return;
         }
         if (!qzSettings.fallbackToBrowser) {
@@ -167,20 +175,24 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
           });
           return;
         }
+        qzFallbackNotice = qzRes.error || 'QZ Tray indisponible';
         console.warn('QZ Tray unavailable, falling back to browser print:', qzRes.error);
       }
 
-      // 1. Actionner l'ouverture du tiroir UNE SEULE FOIS si activée (respecte les réglages espèces/mixtes)
+      // 1. Actionner l'ouverture du tiroir UNE SEULE FOIS si activée (timeout 2.5s pour ne jamais bloquer l'impression)
       let drawerKicked = false;
       if (autoOpenDrawerOnPrint) {
         try {
-          const drawerRes = await cashDrawerService.triggerDrawerOnPrintValidation({
-            receiptNumber: sale.receiptNumber,
-            paymentMethod: sale.paymentMethod,
-            saleId: sale.id,
-            operatorName: sale.sellerName,
-          });
-          drawerKicked = drawerRes.hardwareKicked;
+          const drawerRes = await Promise.race([
+            cashDrawerService.triggerDrawerOnPrintValidation({
+              receiptNumber: sale.receiptNumber,
+              paymentMethod: sale.paymentMethod,
+              saleId: sale.id,
+              operatorName: sale.sellerName,
+            }),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+          ]);
+          drawerKicked = Boolean(drawerRes?.hardwareKicked);
         } catch (drawerErr) {
           console.warn('Erreur ouverture caisse à l\'impression:', drawerErr);
         }
@@ -190,12 +202,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
       const result = await printReceipt(sale, business, { paperWidth: '80mm', kickDrawer: false });
       if (result.success) {
         setBleStatus({
-          type: 'success',
-          message: drawerKicked
-            ? 'Impression lancée & impulsion envoyée au tiroir-caisse (RJ11) !'
-            : "Boîte d'impression ouverte (pilote système).",
+          type: qzFallbackNotice ? 'info' : 'success',
+          message: qzFallbackNotice
+            ? `${qzFallbackNotice} — Bascule vers la boîte d'impression du navigateur.`
+            : drawerKicked
+              ? 'Impression lancée & impulsion envoyée au tiroir-caisse (RJ11) !'
+              : "Boîte d'impression ouverte (pilote système).",
         });
-        setTimeout(() => setBleStatus(null), 3500);
+        setTimeout(() => setBleStatus(null), qzFallbackNotice ? 6500 : 3500);
       } else {
         setPrintFallback({
           blobUrl: result.blobUrl,
@@ -219,6 +233,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
       });
       setBleStatus({ type: 'error', message: "Impression bloquée par les sécurités du navigateur." });
     } finally {
+      isPrintingRef.current = false;
       setIsPrinting(false);
     }
   };
@@ -437,7 +452,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
   };
 
   const handlePrintGeneratedAvoir = async () => {
-    if (!sale.avoirGeneratedNumero && !sale.avoirGeneratedAmount) return;
+    if ((!sale.avoirGeneratedNumero && !sale.avoirGeneratedAmount) || isAvoirPrintingRef.current) return;
+    isAvoirPrintingRef.current = true;
     setIsAvoirPrinting(true);
 
     const generatedAvoirData: Avoir = {
@@ -468,6 +484,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
           setTimeout(() => setBleStatus(null), 4000);
           return;
         }
+        if (!qzSettings.fallbackToBrowser) {
+          setBleStatus({
+            type: 'error',
+            message: qzRes.error || "QZ Tray n'a pas pu imprimer l'avoir.",
+          });
+          return;
+        }
       }
       if (blePrinter.isConnected()) {
         const res = await printAvoirEscPos(generatedAvoirData, business);
@@ -487,6 +510,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
         message: err.message || "Erreur lors de l'impression du ticket d'avoir",
       });
     } finally {
+      isAvoirPrintingRef.current = false;
       setIsAvoirPrinting(false);
     }
   };
