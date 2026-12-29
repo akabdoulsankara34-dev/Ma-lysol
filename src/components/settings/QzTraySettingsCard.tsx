@@ -24,6 +24,7 @@ export const QzTraySettingsCard: React.FC<QzTraySettingsCardProps> = ({ business
   const [loadingPrinters, setLoadingPrinters] = useState(false);
   const [testingPrint, setTestingPrint] = useState(false);
   const [testingDrawer, setTestingDrawer] = useState(false);
+  const [testingDiag, setTestingDiag] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
   useEffect(() => {
@@ -112,6 +113,22 @@ export const QzTraySettingsCard: React.FC<QzTraySettingsCardProps> = ({ business
       });
     } finally {
       setTestingDrawer(false);
+    }
+  };
+
+  const handleDiagnose = async () => {
+    setTestingDiag(true);
+    setFeedback(null);
+    try {
+      const d = await qzTrayService.runDiagnostics();
+      setConnected(d.qzConnected);
+      const allOk = d.certOk && d.signOk;
+      setFeedback({
+        type: allOk ? 'success' : 'error',
+        text: `Origine : ${d.origin} | Certificat (${d.certStatus}) : ${d.certMessage} | Signature (${d.signStatus}) : ${d.signMessage} | QZ connecté : ${d.qzConnected ? 'oui' : 'non'}.`,
+      });
+    } finally {
+      setTestingDiag(false);
     }
   };
 
@@ -338,6 +355,16 @@ export const QzTraySettingsCard: React.FC<QzTraySettingsCardProps> = ({ business
           >
             <Unlock className={`h-4 w-4 ${testingDrawer ? 'animate-bounce' : ''}`} />
             <span>{testingDrawer ? 'Envoi...' : 'Tester le tiroir (QZ Tray)'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={testingDiag}
+            onClick={handleDiagnose}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-xs transition cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${testingDiag ? 'animate-spin' : ''}`} />
+            <span>{testingDiag ? 'Vérification...' : 'Diagnostiquer signature'}</span>
           </button>
         </div>
 

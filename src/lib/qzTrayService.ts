@@ -278,6 +278,17 @@ function buildTestHtml(business: Business, printerName: string, paperWidth: '80m
 </html>`;
 }
 
+export interface QzDiagnosticResult {
+  origin: string;
+  certOk: boolean;
+  certStatus: number | string;
+  certMessage: string;
+  signOk: boolean;
+  signStatus: number | string;
+  signMessage: string;
+  qzConnected: boolean;
+}
+
 class QzTrayService {
   private settings: QzTraySettings;
   private connectPromise: Promise<void> | null = null;
@@ -307,8 +318,12 @@ class QzTrayService {
 
   private resolveError(err: unknown, fallback: string): string {
     const raw = String((err as any)?.message || err || '').trim();
-    if (/failed to sign request/i.test(raw) && this.lastSignError) {
-      return `Échec de la signature serveur QZ Tray : ${this.lastSignError}`;
+    if (/failed to sign request/i.test(raw)) {
+      if (this.lastSignError) {
+        return `Échec de la signature serveur QZ Tray : ${this.lastSignError}`;
+      }
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      return `Échec de la signature QZ Tray (« Failed to sign request » — origine : ${origin}, connecté : ${this.isConnected() ? 'oui' : 'non'}). Cliquez sur « Diagnostiquer signature » ou rechargez la page avec Ctrl+Shift+R.`;
     }
     return formatQzError(err, fallback);
   }
@@ -376,7 +391,12 @@ class QzTrayService {
             if (!text) {
               throw new Error('Réponse de signature vide retournée par /api/sign.');
             }
-            resolve(text);
+            if (!/^[A-Za-z0-9+/=]+$/.test(text.replace(/\s+/g, ''))) {
+              throw new Error(
+                'La route /api/sign n’a pas renvoyé une signature base64 valide (HTML reçu ? Vérifiez que vous utilisez bien la dernière version).'
+              );
+            }
+            resolve(text.replace(/\s+/g, ''));
           })
           .catch((err: any) => {
             const msg =
@@ -390,6 +410,75 @@ class QzTrayService {
     } catch (err) {
       console.warn('QZ Tray security init notice:', err);
     }
+  }
+
+  async runDiagnostics(): Promise<QzDiagnosticResult> {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'unknown';
+    let certOk = false;
+    let certStatus: number | string = 'err';
+    let certMessage = '';
+    try {
+      const res = await this.fetchWithTimeout(
+        '/digital-certificate.txt',
+        { cache: 'no-store', credentials: 'same-origin' },
+        10000
+      );
+      certStatus = res.status;
+      const text = (await res.text()).trim();
+      if (!res.ok) {
+        certMessage = text.slice(0, 140) || `HTTP ${res.status}`;
+      } else if (!text.includes('-----BEGIN CERTIFICATE-----')) {
+        certMessage = 'Contenu non PEM reçu (HTML ou mauvais fichier).';
+      } else {
+        certOk = true;
+        certMessage = 'Certificat PEM valide chargé.';
+      }
+    } catch (err: any) {
+      certMessage = err?.message || 'Erreur réseau';
+    }
+
+    let signOk = false;
+    let signStatus: number | string = 'err';
+    let signMessage = '';
+    try {
+      const res = await this.fetchWithTimeout(
+        '/api/sign',
+        {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'BizPilot-QZ',
+          },
+          cache: 'no-store',
+          body: JSON.stringify({ toSign: 'diagnostic-check' }),
+        },
+        10000
+      );
+      signStatus = res.status;
+      const text = (await res.text()).trim();
+      if (!res.ok) {
+        signMessage = text.slice(0, 180) || `HTTP ${res.status}`;
+      } else if (!text || !/^[A-Za-z0-9+/=]+$/.test(text.replace(/\s+/g, ''))) {
+        signMessage = 'Réponse non base64 reçue (HTML ?).';
+      } else {
+        signOk = true;
+        signMessage = `Signature SHA-512 base64 valide (${text.length} car.).`;
+      }
+    } catch (err: any) {
+      signMessage = err?.message || 'Erreur réseau';
+    }
+
+    return {
+      origin,
+      certOk,
+      certStatus,
+      certMessage,
+      signOk,
+      signStatus,
+      signMessage,
+      qzConnected: this.isConnected(),
+    };
   }
 
   private notifyListeners(connected: boolean) {
