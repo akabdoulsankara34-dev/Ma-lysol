@@ -156,6 +156,7 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallbackDenylist: [
             /^\/api/,
+            /^\/digital-certificate\.txt$/,
             /firestore\.googleapis\.com/,
             /identitytoolkit\.googleapis\.com/,
           ],

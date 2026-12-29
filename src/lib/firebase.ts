@@ -2,12 +2,18 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getFirestore, setLogLevel } from 'firebase/firestore';
 import {
   getAuth,
+  initializeAuth,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  inMemoryPersistence,
+  browserPopupRedirectResolver,
   signInAnonymously,
   onAuthStateChanged,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
+  Auth,
   User as FirebaseUser,
 } from 'firebase/auth';
 import firebaseConfigJson from '../../firebase-applet-config.json';
@@ -31,8 +37,20 @@ const firebaseConfig = {
 // Initialize Firebase App instance
 export const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-// Initialize Firebase Auth
-export const auth = getAuth(app);
+// Initialize Firebase Auth using localStorage/session/memory persistence to avoid
+// IndexedDBLocalPersistence "Database is closing/hidden" errors in iframes, background tabs, or reloads.
+function createResilientAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth = createResilientAuth();
 
 let lastFirebaseAuthError: string | null = null;
 let anonymousAuthDisabled = false;

@@ -280,7 +280,6 @@ function buildTestHtml(business: Business, printerName: string, paperWidth: '80m
 
 class QzTrayService {
   private settings: QzTraySettings;
-  private securityConfigured = false;
   private connectPromise: Promise<void> | null = null;
   private listeners = new Set<(connected: boolean) => void>();
 
@@ -295,16 +294,84 @@ class QzTrayService {
     }
   }
 
-  private configureSecurity() {
-    if (this.securityConfigured || typeof window === 'undefined') return;
-    this.securityConfigured = true;
+  private async fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      // Unsigned mode: lets users approve once in QZ Tray with "Remember this decision".
-      qz.security.setCertificatePromise((resolve) => {
-        resolve('');
-      });
-      qz.security.setSignaturePromise(() => (resolve) => {
-        resolve('');
+      return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private configureSecurity() {
+    if (typeof window === 'undefined') return;
+    try {
+      qz.security.setCertificatePromise(
+        (resolve, reject) => {
+          this.fetchWithTimeout('/digital-certificate.txt', { cache: 'no-store' }, 10000)
+            .then(async (res) => {
+              const text = (await res.text()).trim();
+              if (!res.ok) {
+                throw new Error(
+                  text || 'Certificat QZ Tray (/digital-certificate.txt) introuvable sur le serveur.'
+                );
+              }
+              if (!text.includes('-----BEGIN CERTIFICATE-----')) {
+                throw new Error(
+                  'Le fichier /digital-certificate.txt ne contient pas un certificat X.509 PEM valide.'
+                );
+              }
+              resolve(text);
+            })
+            .catch((err: any) => {
+              reject(
+                new Error(
+                  err?.name === 'AbortError'
+                    ? 'Délai dépassé lors du chargement de /digital-certificate.txt.'
+                    : err?.message || 'Impossible de charger /digital-certificate.txt.'
+                )
+              );
+            });
+        },
+        { rejectOnFailure: true }
+      );
+
+      qz.security.setSignatureAlgorithm?.('SHA512');
+
+      qz.security.setSignaturePromise((toSign) => (resolve, reject) => {
+        this.fetchWithTimeout(
+          '/api/sign',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'BizPilot-QZ',
+            },
+            cache: 'no-store',
+            body: JSON.stringify({ toSign }),
+          },
+          10000
+        )
+          .then(async (res) => {
+            const text = (await res.text()).trim();
+            if (!res.ok) {
+              throw new Error(text || 'Échec de la signature serveur QZ Tray (/api/sign).');
+            }
+            if (!text) {
+              throw new Error('Réponse de signature vide retournée par /api/sign.');
+            }
+            resolve(text);
+          })
+          .catch((err: any) => {
+            reject(
+              new Error(
+                err?.name === 'AbortError'
+                  ? 'Délai dépassé lors de la signature via /api/sign.'
+                  : err?.message || 'Impossible de signer la requête QZ Tray via /api/sign.'
+              )
+            );
+          });
       });
     } catch (err) {
       console.warn('QZ Tray security init notice:', err);
@@ -366,14 +433,15 @@ class QzTrayService {
 
     const attempt = (async () => {
       try {
+        this.configureSecurity();
         await withTimeout(
           qz.websocket.connect({
             host: 'localhost',
             retries: 0,
             delay: 0,
           }),
-          6000,
-          'Connexion à QZ Tray trop longue (délai 6s dépassé). Vérifiez que QZ Tray est bien lancé près de l’horloge et qu’aucune fenêtre d’autorisation n’est cachée.'
+          60000,
+          'Connexion à QZ Tray trop longue (délai 60 s dépassé). Vérifiez que QZ Tray est bien lancé près de l’horloge et qu’aucune fenêtre d’autorisation n’est cachée.'
         );
         this.notifyListeners(true);
       } catch (err: any) {

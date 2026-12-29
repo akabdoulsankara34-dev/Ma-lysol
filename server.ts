@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
 import type { Request, Response } from 'express';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
@@ -202,7 +204,117 @@ async function startServer() {
     res.json({
       ok: true,
       hasGeminiKey: Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY'),
+      hasQzCertificate: Boolean(readQzCertificate()),
+      hasQzPrivateKey: Boolean(normalizePem(process.env.QZ_PRIVATE_KEY)),
     });
+  });
+
+  function normalizePem(value: string | undefined): string {
+    if (!value) return '';
+    return value.replace(/\\n/g, '\n').trim();
+  }
+
+  function readQzCertificate(): string {
+    const isPublicCertOnly = (pem: string) =>
+      pem.includes('-----BEGIN CERTIFICATE-----') && !/PRIVATE KEY/i.test(pem);
+
+    const envCert = normalizePem(process.env.QZ_CERTIFICATE);
+    if (envCert && isPublicCertOnly(envCert)) {
+      return envCert;
+    }
+    const certPath = path.resolve(__dirname, 'public', 'digital-certificate.txt');
+    try {
+      if (fs.existsSync(certPath)) {
+        const fileCert = fs.readFileSync(certPath, 'utf8').trim();
+        if (isPublicCertOnly(fileCert)) {
+          return fileCert;
+        }
+      }
+    } catch {
+      // ignore read errors and report missing certificate cleanly
+    }
+    return '';
+  }
+
+  function isSameOriginRequest(req: Request): boolean {
+    const origin = req.headers.origin;
+    if (!origin) return true;
+    const forwardedHost = req.headers['x-forwarded-host'];
+    const hostHeader = (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost) || req.headers.host;
+    if (!hostHeader) return false;
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      return originHost === String(hostHeader).split(',')[0].trim().toLowerCase();
+    } catch {
+      return false;
+    }
+  }
+
+  // Public certificate for QZ Tray (served before Vite/SPA fallback so missing file never returns index.html)
+  app.get('/digital-certificate.txt', (_req: Request, res: Response) => {
+    const cert = readQzCertificate();
+    if (!cert) {
+      res
+        .status(404)
+        .type('text/plain; charset=utf-8')
+        .send(
+          'Certificat QZ Tray introuvable. Placez public/digital-certificate.txt ou définissez QZ_CERTIFICATE dans Settings > Secrets.'
+        );
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('text/plain; charset=utf-8').send(cert);
+  });
+
+  // Server-side SHA-512 RSA signing endpoint for QZ Tray
+  app.post('/api/sign', (req: Request, res: Response) => {
+    if (!isSameOriginRequest(req)) {
+      res.status(403).type('text/plain; charset=utf-8').send('Origine non autorisée.');
+      return;
+    }
+
+    const privateKeyPem = normalizePem(process.env.QZ_PRIVATE_KEY);
+    if (!privateKeyPem) {
+      res
+        .status(503)
+        .type('text/plain; charset=utf-8')
+        .send(
+          'Clé privée QZ Tray manquante sur le serveur. Ajoutez QZ_PRIVATE_KEY dans Settings > Secrets pour signer les requêtes QZ Tray.'
+        );
+      return;
+    }
+
+    const body = req.body as { toSign?: unknown; request?: unknown } | undefined;
+    const payload =
+      typeof body?.toSign === 'string'
+        ? body.toSign
+        : typeof body?.request === 'string'
+        ? body.request
+        : '';
+
+    if (!payload) {
+      res.status(400).type('text/plain; charset=utf-8').send('Données à signer manquantes.');
+      return;
+    }
+
+    if (payload.length > 16384) {
+      res.status(413).type('text/plain; charset=utf-8').send('Données à signer trop volumineuses.');
+      return;
+    }
+
+    try {
+      const signer = crypto.createSign('SHA512');
+      signer.update(payload);
+      signer.end();
+      const signature = signer.sign(privateKeyPem, 'base64');
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('text/plain; charset=utf-8').send(signature);
+    } catch {
+      res
+        .status(500)
+        .type('text/plain; charset=utf-8')
+        .send('Échec de la signature SHA-512. Vérifiez le format PEM de QZ_PRIVATE_KEY dans Settings > Secrets.');
+    }
   });
 
   // Multi-turn Gemini chat endpoint

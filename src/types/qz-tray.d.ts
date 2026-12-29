@@ -46,7 +46,8 @@ declare module 'qz-tray' {
     print: (config: any, data: Array<string | QzPrintDataItem>) => Promise<void>;
     security: {
       setCertificatePromise: (
-        promise: (resolve: (cert?: string) => void, reject: (err?: any) => void) => void
+        promise: (resolve: (cert?: string) => void, reject: (err?: any) => void) => void,
+        options?: { rejectOnFailure?: boolean }
       ) => void;
       setSignaturePromise: (
         promise: (toSign: string) => (resolve: (sig?: string) => void, reject: (err?: any) => void) => void
