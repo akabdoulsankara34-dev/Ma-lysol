@@ -211,7 +211,25 @@ async function startServer() {
 
   function normalizePem(value: string | undefined): string {
     if (!value) return '';
-    return value.replace(/\\n/g, '\n').trim();
+    let pem = value.trim();
+    // Strip accidental surrounding quotes from secret manager UI
+    if (
+      (pem.startsWith('"') && pem.endsWith('"')) ||
+      (pem.startsWith("'") && pem.endsWith("'"))
+    ) {
+      pem = pem.slice(1, -1).trim();
+    }
+    pem = pem.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\r\n/g, '\n').trim();
+
+    // If a PEM block was pasted on a single line with spaces instead of newlines, rebuild 64-char lines
+    const singleLineMatch = pem.match(/^(-----BEGIN [A-Z0-9 ]+-----)\s+([\s\S]+?)\s+(-----END [A-Z0-9 ]+-----)$/);
+    if (singleLineMatch) {
+      const [, header, rawBody, footer] = singleLineMatch;
+      const cleanBody = rawBody.replace(/\s+/g, '');
+      const wrapped = cleanBody.match(/.{1,64}/g)?.join('\n') || cleanBody;
+      return `${header}\n${wrapped}\n${footer}`;
+    }
+    return pem;
   }
 
   function readQzCertificate(): string {
@@ -302,18 +320,43 @@ async function startServer() {
       return;
     }
 
+    if (/BEGIN CERTIFICATE/i.test(privateKeyPem) && !/PRIVATE KEY/i.test(privateKeyPem)) {
+      res
+        .status(500)
+        .type('text/plain; charset=utf-8')
+        .send('QZ_PRIVATE_KEY contient un certificat public au lieu d’une clé privée. Placez le certificat dans QZ_CERTIFICATE (ou public/digital-certificate.txt) et la clé privée dans QZ_PRIVATE_KEY.');
+      return;
+    }
+
+    if (/ENCRYPTED PRIVATE KEY/i.test(privateKeyPem)) {
+      res
+        .status(500)
+        .type('text/plain; charset=utf-8')
+        .send('QZ_PRIVATE_KEY est chiffrée par mot de passe. Utilisez une clé privée RSA PEM non chiffrée.');
+      return;
+    }
+
+    if (!/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(privateKeyPem)) {
+      res
+        .status(500)
+        .type('text/plain; charset=utf-8')
+        .send('Format PEM invalide dans QZ_PRIVATE_KEY : la ligne « -----BEGIN PRIVATE KEY----- » est absente.');
+      return;
+    }
+
     try {
+      const keyObj = crypto.createPrivateKey({ key: privateKeyPem, format: 'pem' });
       const signer = crypto.createSign('SHA512');
       signer.update(payload);
       signer.end();
-      const signature = signer.sign(privateKeyPem, 'base64');
+      const signature = signer.sign(keyObj, 'base64');
       res.setHeader('Cache-Control', 'no-store');
       res.type('text/plain; charset=utf-8').send(signature);
     } catch {
       res
         .status(500)
         .type('text/plain; charset=utf-8')
-        .send('Échec de la signature SHA-512. Vérifiez le format PEM de QZ_PRIVATE_KEY dans Settings > Secrets.');
+        .send('Échec de la signature SHA-512. Vérifiez que QZ_PRIVATE_KEY contient une clé privée RSA PEM complète et valide dans Settings > Secrets.');
     }
   });
 
