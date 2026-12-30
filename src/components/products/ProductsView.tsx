@@ -777,295 +777,312 @@ export const ProductsView: React.FC = () => {
 
       {/* ADD / EDIT PRODUCT MODAL */}
       {showModal && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 border border-slate-200">
-            <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
-              <h3 className="font-bold text-sm sm:text-base">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="product-modal-title"
+        >
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl max-w-lg w-full max-h-[92dvh] sm:max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 border border-slate-200">
+            <div className="px-4 py-3.5 sm:p-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+              <h3 id="product-modal-title" className="font-bold text-sm sm:text-base truncate pr-2">
                 {editingProduct ? 'Modifier le Produit' : 'Ajouter un Nouvel Article'}
               </h3>
               <button
+                type="button"
                 onClick={() => setShowModal(false)}
-                className="text-slate-400 hover:text-white p-1"
+                className="text-slate-300 hover:text-white p-1.5 -mr-1 rounded-lg hover:bg-white/10 transition cursor-pointer shrink-0"
+                aria-label="Fermer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveProduct} className="p-5 space-y-3.5">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Nom de l'article *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ex: Sac de Riz Parfumé 25kg"
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <form onSubmit={handleSaveProduct} className="flex flex-col flex-1 min-h-0">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3.5">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Référence / SKU</label>
+                  <label htmlFor="product-form-name" className="block text-xs font-bold text-slate-700 mb-1">
+                    Nom de l'article *
+                  </label>
                   <input
+                    id="product-form-name"
                     type="text"
-                    value={formSku}
-                    onChange={(e) => setFormSku(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-800"
-                    placeholder="Ex: ART-1001"
+                    required
+                    placeholder="Ex: Sac de Riz Parfumé 25kg"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 sm:py-2 text-base sm:text-sm text-slate-900 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
-                    <span>Code-barres</span>
-                    <span className="text-[10px] text-blue-600 font-normal">Caméra ou USB</span>
-                  </label>
-                  <div className="flex">
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Référence / SKU</label>
                     <input
                       type="text"
-                      value={formBarcode}
-                      onChange={(e) => setFormBarcode(e.target.value)}
-                      placeholder="Scannez ou tapez..."
-                      className="w-full bg-slate-50 border border-slate-300 rounded-l-xl px-3 py-2 text-xs text-slate-800 font-mono"
+                      value={formSku}
+                      onChange={(e) => setFormSku(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm sm:text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      placeholder="Ex: ART-1001"
                     />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScannerTarget('form');
-                        setShowScanner(true);
+                  </div>
+                  <div className="col-span-2 sm:col-span-1 order-3 sm:order-2">
+                    <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
+                      <span>Code-barres</span>
+                      <span className="text-[10px] text-blue-600 font-normal">Caméra ou USB</span>
+                    </label>
+                    <div className="flex">
+                      <input
+                        type="text"
+                        value={formBarcode}
+                        onChange={(e) => setFormBarcode(e.target.value)}
+                        placeholder="Scannez ou tapez..."
+                        className="w-full min-w-0 bg-slate-50 border border-slate-300 rounded-l-xl px-3 py-2 text-sm sm:text-xs text-slate-800 font-mono focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScannerTarget('form');
+                          setShowScanner(true);
+                        }}
+                        className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 sm:px-2.5 border border-l-0 border-slate-300 rounded-r-xl transition flex items-center justify-center cursor-pointer shrink-0"
+                        title="Scanner le code-barres avec la caméra"
+                      >
+                        <ScanBarcode className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="order-2 sm:order-3">
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Catégorie</label>
+                    <input
+                      type="text"
+                      value={formCategory}
+                      onChange={(e) => setFormCategory(e.target.value)}
+                      placeholder="Ex: Épicerie, Boissons..."
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm sm:text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-2">
+                  <div className="col-span-2 sm:col-span-1">
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-bold text-slate-700">Unité</label>
+                      {formUnitSelect === 'Autre' && (
+                        <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.2 rounded">
+                          Personnalisée
+                        </span>
+                      )}
+                    </div>
+                    <select
+                      value={formUnitSelect}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFormUnitSelect(val);
+                        if (val !== 'Autre') {
+                          setFormCustomUnit('');
+                        }
                       }}
-                      className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-2.5 border border-l-0 border-slate-300 rounded-r-xl transition flex items-center justify-center cursor-pointer"
-                      title="Scanner le code-barres avec la caméra"
+                      className={`w-full border rounded-xl px-2.5 py-2 text-sm sm:text-xs font-semibold transition ${
+                        formUnitSelect === 'Autre'
+                          ? 'bg-amber-50/70 border-amber-300 text-amber-950 focus:border-amber-500 focus:ring-1 focus:ring-amber-500'
+                          : 'bg-slate-50 border-slate-300 text-slate-800 focus:bg-white focus:border-blue-500'
+                      }`}
                     >
-                      <ScanBarcode className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Catégorie</label>
-                  <input
-                    type="text"
-                    value={formCategory}
-                    onChange={(e) => setFormCategory(e.target.value)}
-                    placeholder="Ex: Épicerie, Boissons..."
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-800"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-bold text-slate-700">Unité</label>
-                    {formUnitSelect === 'Autre' && (
-                      <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.2 rounded">
-                        Personnalisée
-                      </span>
-                    )}
-                  </div>
-                  <select
-                    value={formUnitSelect}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setFormUnitSelect(val);
-                      if (val !== 'Autre') {
-                        setFormCustomUnit('');
-                      }
-                    }}
-                    className={`w-full border rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
-                      formUnitSelect === 'Autre'
-                        ? 'bg-amber-50/70 border-amber-300 text-amber-950 focus:border-amber-500 focus:ring-1 focus:ring-amber-500'
-                        : 'bg-slate-50 border-slate-300 text-slate-800 focus:bg-white focus:border-blue-500'
-                    }`}
-                  >
-                    <optgroup label="Unités standards">
-                      {PRESET_UNITS.map(u => (
-                        <option key={u} value={u}>{u}</option>
-                      ))}
-                    </optgroup>
-
-                    {existingCustomUnits.length > 0 && (
-                      <optgroup label="Unités déjà enregistrées dans votre boutique">
-                        {existingCustomUnits.map(u => (
+                      <optgroup label="Unités standards">
+                        {PRESET_UNITS.map(u => (
                           <option key={u} value={u}>{u}</option>
                         ))}
                       </optgroup>
-                    )}
 
-                    <optgroup label="Autre type d'article">
-                      <option value="Autre">✨ Autre (préciser l'unité)...</option>
-                    </optgroup>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Prix d'Achat ({business.currency})</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={formPurchasePrice}
-                    onChange={(e) => setFormPurchasePrice(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Prix Détail ({business.currency}) *</label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    value={formSalePrice}
-                    onChange={(e) => setFormSalePrice(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-blue-300 rounded-xl px-2.5 py-2 text-xs font-bold text-blue-900"
-                  />
-                </div>
-              </div>
+                      {existingCustomUnits.length > 0 && (
+                        <optgroup label="Unités déjà enregistrées dans votre boutique">
+                          {existingCustomUnits.map(u => (
+                            <option key={u} value={u}>{u}</option>
+                          ))}
+                        </optgroup>
+                      )}
 
-              {/* Carte de saisie de l'unité personnalisée si "Autre" est sélectionné */}
-              {formUnitSelect === 'Autre' && (
-                <div className="bg-gradient-to-r from-amber-50 to-orange-50/80 border border-amber-200 rounded-xl p-3 space-y-2 shadow-xs">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-black text-amber-950 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                      Préciser le type d'unité personnalisée
-                      <span className="text-red-500">*</span>
-                    </label>
-                    <span className="text-[11px] font-mono text-amber-900 bg-amber-200/70 px-2 py-0.5 rounded-md font-bold">
-                      Aperçu : {formCurrentStock || 0} {formCustomUnit.trim() || 'Autre'}
-                    </span>
+                      <optgroup label="Autre type d'article">
+                        <option value="Autre">Autre (préciser l'unité)...</option>
+                      </optgroup>
+                    </select>
                   </div>
-
-                  <input
-                    type="text"
-                    required
-                    value={formCustomUnit}
-                    onChange={(e) => setFormCustomUnit(e.target.value)}
-                    placeholder="Ex: Boîte de 10, Flacon 250ml, Ampoule, Rame, Dose, Gélule, Barre..."
-                    className="w-full bg-white border border-amber-300 focus:border-amber-500 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
-                    autoFocus
-                  />
-
                   <div>
-                    <p className="text-[10px] text-slate-500 font-medium mb-1">Suggestions rapides (cliquez pour appliquer) :</p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {CUSTOM_UNIT_SUGGESTIONS.map((sugg) => (
-                        <button
-                          key={sugg}
-                          type="button"
-                          onClick={() => setFormCustomUnit(sugg)}
-                          className={`text-[11px] px-2.5 py-0.5 rounded-lg border font-medium transition ${
-                            formCustomUnit.trim().toLowerCase() === sugg.toLowerCase()
-                              ? 'bg-amber-600 text-white border-amber-600 font-bold shadow-xs'
-                              : 'bg-white text-slate-700 border-amber-200 hover:border-amber-400 hover:bg-amber-100/50'
-                          }`}
-                        >
-                          + {sugg}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Prix Demi-Gros ({business.currency})</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={formSemiWholesalePrice}
-                    onChange={(e) => setFormSemiWholesalePrice(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-amber-300 rounded-xl px-2.5 py-2 text-xs font-bold text-amber-900"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Prix Gros ({business.currency})</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={formWholesalePrice}
-                    onChange={(e) => setFormWholesalePrice(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-emerald-300 rounded-xl px-2.5 py-2 text-xs font-bold text-emerald-900"
-                  />
-                </div>
-              </div>
-
-              {/* Seuil minimum d'alerte et Statut Produit Populaire */}
-              <div className="p-3.5 bg-amber-50/70 rounded-xl border border-amber-200 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {!editingProduct && (
-                    <div>
-                      <label className="block text-xs font-bold text-slate-800 mb-1">Stock Initial</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={formCurrentStock}
-                        onChange={(e) => setFormCurrentStock(Number(e.target.value))}
-                        className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold"
-                      />
-                    </div>
-                  )}
-                  <div className={editingProduct ? 'sm:col-span-2' : ''}>
-                    <label className="block text-xs font-bold text-amber-950 mb-1">
-                      Seuil Minimum d'Alerte (Stock de Sécurité) *
-                    </label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Prix d'Achat ({business.currency})</label>
                     <input
                       type="number"
                       inputMode="numeric"
                       min="0"
-                      step="1"
-                      required
-                      value={formAlertThreshold}
-                      onFocus={(e) => e.currentTarget.select()}
-                      onChange={(e) => setFormAlertThreshold(e.target.value)}
-                      className="w-full bg-white border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs font-black text-amber-950 focus:ring-2 focus:ring-amber-500"
+                      value={formPurchasePrice}
+                      onChange={(e) => setFormPurchasePrice(Number(e.target.value))}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-sm sm:text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
-                    <p className="text-[10px] text-slate-500 mt-1">
-                      Un indicateur d'alerte s'allumera dès que le stock descend à ou sous ce seuil.
-                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Prix Détail ({business.currency}) *</label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min="1"
+                      required
+                      value={formSalePrice}
+                      onChange={(e) => setFormSalePrice(Number(e.target.value))}
+                      className="w-full bg-slate-50 border border-blue-300 rounded-xl px-2.5 py-2 text-sm sm:text-xs font-bold text-blue-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
                   </div>
                 </div>
 
-                <label className="flex items-center space-x-2.5 cursor-pointer pt-2 border-t border-amber-200/60">
-                  <input
-                    type="checkbox"
-                    checked={formIsPopular}
-                    onChange={(e) => setFormIsPopular(e.target.checked)}
-                    className="h-4 w-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
-                  />
-                  <div>
-                    <span className="text-xs font-bold text-slate-900 flex items-center gap-1">
-                      ⭐ Produit Populaire / Phare (Ne jamais tomber en rupture)
-                    </span>
-                    <p className="text-[10px] text-slate-500">
-                      Active une surveillance renforcée et des alertes prioritaires dans la gestion des stocks.
-                    </p>
+                {/* Carte de saisie de l'unité personnalisée si "Autre" est sélectionné */}
+                {formUnitSelect === 'Autre' && (
+                  <div className="bg-gradient-to-r from-amber-50 to-orange-50/80 border border-amber-200 rounded-xl p-3 space-y-2 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <label className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                        Préciser l'unité personnalisée
+                        <span className="text-red-500">*</span>
+                      </label>
+                      <span className="text-[11px] font-mono text-amber-900 bg-amber-200/70 px-2 py-0.5 rounded-md font-bold">
+                        Aperçu : {formCurrentStock || 0} {formCustomUnit.trim() || 'Autre'}
+                      </span>
+                    </div>
+
+                    <input
+                      type="text"
+                      required
+                      value={formCustomUnit}
+                      onChange={(e) => setFormCustomUnit(e.target.value)}
+                      placeholder="Ex: Boîte de 10, Flacon 250ml, Ampoule, Rame..."
+                      className="w-full bg-white border border-amber-300 focus:border-amber-500 rounded-xl px-3 py-2 text-sm sm:text-xs font-bold text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+                      autoFocus
+                    />
+
+                    <div>
+                      <p className="text-[10px] text-slate-500 font-medium mb-1">Suggestions rapides (cliquez pour appliquer) :</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {CUSTOM_UNIT_SUGGESTIONS.map((sugg) => (
+                          <button
+                            key={sugg}
+                            type="button"
+                            onClick={() => setFormCustomUnit(sugg)}
+                            className={`text-[11px] px-2.5 py-0.5 rounded-lg border font-medium transition cursor-pointer ${
+                              formCustomUnit.trim().toLowerCase() === sugg.toLowerCase()
+                                ? 'bg-amber-600 text-white border-amber-600 font-bold shadow-xs'
+                                : 'bg-white text-slate-700 border-amber-200 hover:border-amber-400 hover:bg-amber-100/50'
+                            }`}
+                          >
+                            + {sugg}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
-                </label>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5 sm:gap-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Prix Demi-Gros ({business.currency})</label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      value={formSemiWholesalePrice}
+                      onChange={(e) => setFormSemiWholesalePrice(Number(e.target.value))}
+                      className="w-full bg-slate-50 border border-amber-300 rounded-xl px-2.5 py-2 text-sm sm:text-xs font-bold text-amber-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Prix Gros ({business.currency})</label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      value={formWholesalePrice}
+                      onChange={(e) => setFormWholesalePrice(Number(e.target.value))}
+                      className="w-full bg-slate-50 border border-emerald-300 rounded-xl px-2.5 py-2 text-sm sm:text-xs font-bold text-emerald-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Seuil minimum d'alerte et Statut Produit Populaire */}
+                <div className="p-3 sm:p-3.5 bg-amber-50/70 rounded-xl border border-amber-200 space-y-3">
+                  <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                    {!editingProduct && (
+                      <div>
+                        <label className="block text-xs font-bold text-slate-800 mb-1">Stock Initial</label>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min="0"
+                          value={formCurrentStock}
+                          onChange={(e) => setFormCurrentStock(Number(e.target.value))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 sm:py-1.5 text-sm sm:text-xs font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    )}
+                    <div className={editingProduct ? 'col-span-2' : ''}>
+                      <label className="block text-xs font-bold text-amber-950 mb-1">
+                        Seuil d'Alerte *
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        step="1"
+                        required
+                        value={formAlertThreshold}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) => setFormAlertThreshold(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-lg px-2.5 py-2 sm:py-1.5 text-sm sm:text-xs font-black text-amber-950 focus:ring-2 focus:ring-amber-500"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-slate-500 -mt-1.5">
+                    Un indicateur d'alerte s'allumera dès que le stock descend à ou sous ce seuil de sécurité.
+                  </p>
+
+                  <label className="flex items-start space-x-2.5 cursor-pointer pt-2 border-t border-amber-200/60">
+                    <input
+                      type="checkbox"
+                      checked={formIsPopular}
+                      onChange={(e) => setFormIsPopular(e.target.checked)}
+                      className="h-4 w-4 mt-0.5 rounded border-amber-400 text-amber-600 focus:ring-amber-500 shrink-0"
+                    />
+                    <div>
+                      <span className="text-xs font-bold text-slate-900 block">
+                        ⭐ Produit Populaire / Phare (Ne jamais tomber en rupture)
+                      </span>
+                      <p className="text-[10px] text-slate-500">
+                        Active une surveillance renforcée et des alertes prioritaires dans la gestion des stocks.
+                      </p>
+                    </div>
+                  </label>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Fournisseur (Facultatif)</label>
+                  <input
+                    type="text"
+                    placeholder="Ex: Grossiste Rood-Woko, SN-CITEC..."
+                    value={formSupplier}
+                    onChange={(e) => setFormSupplier(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm sm:text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Fournisseur (Facultatif)</label>
-                <input
-                  type="text"
-                  placeholder="Ex: Grossiste Rood-Woko, SN-CITEC..."
-                  value={formSupplier}
-                  onChange={(e) => setFormSupplier(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-800"
-                />
-              </div>
-
-              <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-200">
+              <div className="shrink-0 flex items-center justify-end gap-2 px-4 sm:px-5 py-3 border-t border-slate-200 bg-white pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="px-4 py-2 text-xs text-slate-600 hover:bg-slate-100 rounded-xl"
+                  className="px-4 py-2.5 sm:py-2 text-xs sm:text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmittingProduct}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="px-5 py-2.5 sm:py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {isSubmittingProduct ? 'Enregistrement...' : editingProduct ? 'Mettre à jour' : 'Enregistrer'}
                 </button>
@@ -1077,22 +1094,24 @@ export const ProductsView: React.FC = () => {
 
       {/* QUICK RESTOCK MODAL */}
       {restockProduct && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden border border-slate-200">
-            <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
-              <div>
+        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden border border-slate-200">
+            <div className="p-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+              <div className="min-w-0 pr-2">
                 <h3 className="font-bold text-sm">Entrée de Stock / Réapprovisionnement</h3>
-                <p className="text-xs text-blue-300">{restockProduct.name}</p>
+                <p className="text-xs text-blue-300 truncate">{restockProduct.name}</p>
               </div>
               <button
+                type="button"
                 onClick={() => setRestockProduct(null)}
-                className="text-slate-400 hover:text-white p-1"
+                className="text-slate-300 hover:text-white p-1.5 rounded-lg hover:bg-white/10 shrink-0 cursor-pointer"
+                aria-label="Fermer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form onSubmit={handleExecuteRestock} className="p-5 space-y-4">
+            <form onSubmit={handleExecuteRestock} className="p-4 sm:p-5 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0">
               <div className="p-3 bg-slate-50 rounded-xl text-xs flex justify-between">
                 <span>Stock Actuel :</span>
                 <span className="font-bold text-slate-900">{restockProduct.currentStock} {restockProduct.unit}</span>
@@ -1155,8 +1174,8 @@ export const ProductsView: React.FC = () => {
 
       {/* QUICK SCAN BARCODE MODAL FOR PRODUCT */}
       {quickScanProduct && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-center justify-center p-3 animate-in fade-in duration-100">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-end sm:items-center justify-center p-0 sm:p-3 overflow-hidden animate-in fade-in duration-100">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[92dvh] overflow-y-auto overscroll-contain p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2.5">
                 <div className="p-2.5 bg-blue-100 text-blue-700 rounded-xl">
