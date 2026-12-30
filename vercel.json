@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/((?!api/|digital-certificate\\.txt$).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
