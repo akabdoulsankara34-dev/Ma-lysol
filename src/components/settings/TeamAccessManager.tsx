@@ -47,13 +47,19 @@ export const TeamAccessManager: React.FC = () => {
     updateUser, 
     updateUserPin, 
     toggleUserStatus, 
-    deleteUser 
+    deleteUser,
+    updateBusinessProfile
   } = useApp();
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [showPinModal, setShowPinModal] = useState<AppUser | null>(null);
   const [showShareModal, setShowShareModal] = useState<AppUser | null>(null);
   const [editingUser, setEditingUser] = useState<AppUser | null>(null);
+  const [renamingUser, setRenamingUser] = useState<AppUser | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editIdentityError, setEditIdentityError] = useState<string | null>(null);
+  const [isSavingIdentity, setIsSavingIdentity] = useState(false);
 
   // New User Form State
   const [name, setName] = useState('');
@@ -93,6 +99,42 @@ export const TeamAccessManager: React.FC = () => {
     setEditingUser(user);
     setEditRole(user.role);
     setEditPermissions(getEffectivePermissions(user));
+  };
+
+  const openEditIdentity = (user: AppUser) => {
+    setRenamingUser(user);
+    setEditName(user.name);
+    setEditPhone(user.phone || '');
+    setEditIdentityError(null);
+  };
+
+  const handleSaveIdentity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renamingUser) return;
+    const trimmedName = editName.trim();
+    const trimmedPhone = editPhone.trim() || renamingUser.phone;
+    if (!trimmedName) {
+      setEditIdentityError('Veuillez saisir un nom valide.');
+      return;
+    }
+    setIsSavingIdentity(true);
+    try {
+      await updateUser(renamingUser.id, {
+        name: trimmedName,
+        phone: trimmedPhone,
+      });
+      if (isOwnerRole(renamingUser)) {
+        await updateBusinessProfile({ ownerName: trimmedName });
+      }
+      showSuccessNotification(
+        isOwnerRole(renamingUser)
+          ? `Nom du propriétaire mis à jour : ${trimmedName}`
+          : `Profil de ${trimmedName} mis à jour !`
+      );
+      setRenamingUser(null);
+    } finally {
+      setIsSavingIdentity(false);
+    }
   };
 
   const handleSavePermissions = async (e: React.FormEvent) => {
@@ -342,6 +384,15 @@ export const TeamAccessManager: React.FC = () => {
             {isOwner && (isCurrentUserOwner || !isOwnerRole(user)) && (
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-1 text-xs">
                 <div className="flex items-center gap-1 flex-wrap">
+                  <button
+                    onClick={() => openEditIdentity(user)}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 hover:bg-amber-100 font-bold transition flex items-center gap-1 text-[11px] cursor-pointer"
+                    title={isOwnerRole(user) ? 'Modifier le nom du propriétaire' : 'Modifier le nom et le téléphone'}
+                  >
+                    <Edit3 className="h-3 w-3" />
+                    <span>Modifier</span>
+                  </button>
+
                   <button
                     onClick={() => {
                       setShowPinModal(user);
@@ -765,6 +816,98 @@ export const TeamAccessManager: React.FC = () => {
                   className="flex-1 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition shadow-xs cursor-pointer"
                 >
                   Enregistrer les Accès
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Modifier Nom & Téléphone */}
+      {renamingUser && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div className="shrink-0 flex items-center justify-between border-b border-slate-100 px-5 py-4">
+              <div className="flex items-center space-x-2.5">
+                <div className="h-9 w-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <Edit3 className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {isOwnerRole(renamingUser) ? 'Modifier le Propriétaire' : 'Modifier le Collaborateur'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {getRoleLabel(renamingUser.role)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRenamingUser(null)}
+                className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveIdentity} className="flex flex-col flex-1 min-h-0">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-4 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    {isOwnerRole(renamingUser) ? 'Nom du Propriétaire *' : 'Nom Complet *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    placeholder="Ex: Eric Sankara"
+                    value={editName}
+                    onChange={(e) => {
+                      setEditName(e.target.value);
+                      setEditIdentityError(null);
+                    }}
+                    className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-base sm:text-sm font-medium focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Numéro de Téléphone (WhatsApp)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="+226 70 00 00 00"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    className="w-full px-3 py-2.5 border border-slate-300 rounded-xl font-mono text-base sm:text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                  />
+                </div>
+
+                {isOwnerRole(renamingUser) && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                    Ce nom sera automatiquement synchronisé avec les paramètres de la boutique, l'en-tête et l'écran de connexion.
+                  </p>
+                )}
+
+                {editIdentityError && (
+                  <p className="text-xs text-red-600 font-medium">{editIdentityError}</p>
+                )}
+              </div>
+
+              <div className="shrink-0 px-5 py-3.5 border-t border-slate-100 bg-slate-50/70 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRenamingUser(null)}
+                  className="flex-1 py-2.5 text-xs bg-slate-100 text-slate-700 font-bold rounded-xl hover:bg-slate-200 transition cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingIdentity || !editName.trim()}
+                  className="flex-1 py-2.5 text-xs bg-amber-600 disabled:opacity-50 text-white font-bold rounded-xl hover:bg-amber-700 transition shadow-xs cursor-pointer"
+                >
+                  {isSavingIdentity ? 'Enregistrement...' : 'Enregistrer'}
                 </button>
               </div>
             </form>

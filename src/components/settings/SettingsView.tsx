@@ -41,11 +41,13 @@ import {
   HelpCircle,
   Image as ImageIcon,
   Upload,
-  Trash2
+  Trash2,
+  User
 } from 'lucide-react';
 import { blePrinter } from '../../lib/blePrinter';
 import { cashDrawerService } from '../../lib/cashDrawerService';
 import { usbBarcodeScanner, normalizeBarcode } from '../../lib/usbBarcodeScanner';
+import { isOwnerRole } from '../../lib/permissions';
 import { TeamAccessManager } from './TeamAccessManager';
 import { UsbScannerModal } from '../pos/UsbScannerModal';
 import { CashDrawerModal } from '../pos/CashDrawerModal';
@@ -56,7 +58,8 @@ export const SettingsView: React.FC = () => {
   const { 
     business, 
     updateBusinessProfile, 
-    allUsers, 
+    allUsers,
+    updateUser,
     resetToDemoData,
     products,
     sales,
@@ -66,10 +69,15 @@ export const SettingsView: React.FC = () => {
     logoutBusiness
   } = useApp();
 
+  const ownerUser =
+    allUsers.find(u => u.businessId === business.id && isOwnerRole(u)) ||
+    allUsers.find(u => isOwnerRole(u));
+
   const [activeSettingsTab, setActiveSettingsTab] = useState<'team' | 'store' | 'printer' | 'backup'>('team');
 
   // Business Profile Form State
   const [bizName, setBizName] = useState(business.name);
+  const [bizOwnerName, setBizOwnerName] = useState(business.ownerName || ownerUser?.name || '');
   const [bizPhone, setBizPhone] = useState(business.phone);
   const [bizCity, setBizCity] = useState(business.city);
   const [bizSector, setBizSector] = useState(business.sector);
@@ -85,6 +93,10 @@ export const SettingsView: React.FC = () => {
   useEffect(() => {
     setBizLogoUrl(business.logoUrl || '');
   }, [business.id, business.logoUrl]);
+
+  useEffect(() => {
+    setBizOwnerName(business.ownerName || ownerUser?.name || '');
+  }, [business.id, business.ownerName, ownerUser?.name]);
   
   // Cash Drawer & Hardware Modals State
   const [drawerSettings, setDrawerSettings] = useState(cashDrawerService.getSettings());
@@ -249,8 +261,10 @@ export const SettingsView: React.FC = () => {
 
   const handleSaveBusiness = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedOwnerName = bizOwnerName.trim();
     await updateBusinessProfile({
       name: bizName.trim(),
+      ownerName: trimmedOwnerName || undefined,
       phone: bizPhone.trim(),
       city: bizCity.trim(),
       sector: bizSector.trim(),
@@ -258,6 +272,9 @@ export const SettingsView: React.FC = () => {
       logoUrl: bizLogoUrl || '',
       receiptFooter: bizReceiptFooter.trim() || undefined,
     });
+    if (trimmedOwnerName && ownerUser && ownerUser.name !== trimmedOwnerName) {
+      await updateUser(ownerUser.id, { name: trimmedOwnerName });
+    }
     setBizSaved(true);
     setTimeout(() => setBizSaved(false), 3000);
   };
@@ -313,6 +330,9 @@ export const SettingsView: React.FC = () => {
           </div>
           <p className="text-xs sm:text-sm text-slate-400">
             {business.sector} • {business.city} • Tél : {business.phone}
+            {(business.ownerName || ownerUser?.name) && (
+              <> • Propriétaire : <span className="text-slate-200 font-semibold">{business.ownerName || ownerUser?.name}</span></>
+            )}
           </p>
         </div>
 
@@ -419,7 +439,7 @@ export const SettingsView: React.FC = () => {
 
           <form onSubmit={handleSaveBusiness} className="p-5 sm:p-6 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Nom du Commerce
                 </label>
@@ -430,7 +450,24 @@ export const SettingsView: React.FC = () => {
                     required
                     value={bizName}
                     onChange={(e) => setBizName(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Nom du Propriétaire
+                </label>
+                <div className="relative">
+                  <User className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: Eric Sankara"
+                    value={bizOwnerName}
+                    onChange={(e) => setBizOwnerName(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
               </div>
