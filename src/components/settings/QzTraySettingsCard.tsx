@@ -312,9 +312,9 @@ export const QzTraySettingsCard: React.FC<QzTraySettingsCardProps> = ({ business
               className="mt-0.5 rounded border-amber-300 text-amber-600 focus:ring-amber-500"
             />
             <div>
-              <span className="font-bold text-amber-950 block">Ouvrir le tiroir-caisse (RJ11) via QZ Tray</span>
+              <span className="font-bold text-amber-950 block">Ouvrir le tiroir-caisse (RJ11) via QZ Tray (optionnel)</span>
               <span className="text-[11px] text-amber-800">
-                Envoie l'impulsion ESC/POS configurée directement sur l'imprimante sélectionnée à chaque reçu.
+                Laissez décoché pour ouvrir le tiroir sans QZ Tray (via USB, Série COM, Bluetooth ou pilote d'imprimante Windows).
               </span>
             </div>
           </label>

@@ -31,7 +31,7 @@ const DEFAULT_QZ_SETTINGS: QzTraySettings = {
   printerName: '',
   paperWidth: '80mm',
   printMode: 'pixel_html',
-  kickDrawerOnPrint: true,
+  kickDrawerOnPrint: false,
   fallbackToBrowser: true,
   copies: 1,
 };

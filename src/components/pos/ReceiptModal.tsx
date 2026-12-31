@@ -80,6 +80,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
   const handleOpenDrawer = async () => {
     setIsDrawerOpening(true);
     try {
+      // 1. Priorité au déclenchement matériel direct SANS QZ Tray (USB / Série COM / Bluetooth)
       const res = await cashDrawerService.triggerDrawer({
         reason: `Reçu ${sale.receiptNumber} (Action Rapide Tiroir)`,
         paymentMethod: sale.paymentMethod,
@@ -87,32 +88,39 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
         isManual: true,
         force: true
       });
+
+      // 2. Recours optionnel à QZ Tray uniquement si aucun port direct n'a répondu et que l'option QZ tiroir est active
       let qzKicked = false;
-      if (qzTrayService.getSettings().enabled) {
+      let qzError: string | undefined;
+      const qzSettings = qzTrayService.getSettings();
+      if (!res.hardwareKicked && qzSettings.enabled && qzSettings.kickDrawerOnPrint) {
         try {
           await qzTrayService.kickDrawer();
           qzKicked = true;
-        } catch (qzErr) {
+        } catch (qzErr: any) {
+          qzError = qzErr?.message || String(qzErr);
           console.warn('QZ Tray drawer kick error:', qzErr);
         }
       }
+
       if (res.hardwareKicked || qzKicked) {
         const ports: string[] = [];
-        if (qzKicked) ports.push('QZ Tray');
+        if (res.hardwareDetails.bluetooth) ports.push('Bluetooth');
         if (res.hardwareDetails.usb) ports.push('USB');
         if (res.hardwareDetails.serial) ports.push('COM');
-        if (res.hardwareDetails.bluetooth) ports.push('Bluetooth');
+        if (qzKicked) ports.push('QZ Tray');
         setBleStatus({
           type: 'success',
           message: `Signal d'ouverture envoyé au tiroir (${ports.join(' + ')}) !`,
         });
       } else {
-        const errDetail = res.hardwareErrors.usb || res.hardwareErrors.serial || res.hardwareErrors.bluetooth;
+        const errDetail =
+          res.hardwareErrors.usb || res.hardwareErrors.serial || res.hardwareErrors.bluetooth || qzError;
         setBleStatus({
           type: 'info',
           message: errDetail
             ? `Échec d'envoi matériel : ${errDetail}`
-            : 'Aucune imprimante USB/Série/BLE/QZ Tray connectée : ouverture physique non envoyée (configurez-la dans Paramètres → Matériel Caisse).',
+            : 'Aucune imprimante USB/Série/Bluetooth connectée : connectez-la dans Paramètres → Matériel Caisse (fonctionne sans QZ Tray).',
         });
       }
       setTimeout(() => setBleStatus(null), res.hardwareKicked || qzKicked ? 3500 : 6000);
@@ -157,15 +165,36 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, business, onCl
           kickDrawer: shouldQzKick,
         });
         if (qzRes.success) {
+          let directDrawerKicked = false;
+          // Même si QZ Tray imprime le reçu, on ouvre le tiroir directement (USB / Série / BLE) sans passer par QZ Tray
+          if (autoOpenDrawerOnPrint && allowDrawerByPayment && !qzRes.drawerKicked) {
+            try {
+              const directRes = await Promise.race([
+                cashDrawerService.triggerDrawerOnPrintValidation({
+                  receiptNumber: sale.receiptNumber,
+                  paymentMethod: sale.paymentMethod,
+                  saleId: sale.id,
+                  operatorName: sale.sellerName,
+                }),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+              ]);
+              directDrawerKicked = Boolean(directRes?.hardwareKicked);
+            } catch (drawerErr) {
+              console.warn('Direct drawer kick error after QZ print:', drawerErr);
+            }
+          }
+
           setBleStatus({
             type: 'success',
             message: qzRes.drawerKicked
               ? `Ticket imprimé sans dialogue (${qzRes.printerName}) & tiroir ouvert !`
-              : qzRes.drawerError
-                ? `Ticket imprimé (${qzRes.printerName}), mais tiroir non ouvert : ${qzRes.drawerError}`
-                : `Ticket imprimé sans dialogue sur « ${qzRes.printerName} » !`,
+              : directDrawerKicked
+                ? `Ticket imprimé (${qzRes.printerName}) & tiroir ouvert directement (sans QZ Tray) !`
+                : qzRes.drawerError
+                  ? `Ticket imprimé (${qzRes.printerName}), mais tiroir non ouvert : ${qzRes.drawerError}`
+                  : `Ticket imprimé sans dialogue sur « ${qzRes.printerName} » !`,
           });
-          setTimeout(() => setBleStatus(null), qzRes.drawerError ? 6000 : 3500);
+          setTimeout(() => setBleStatus(null), qzRes.drawerError && !directDrawerKicked ? 6000 : 3500);
           return;
         }
         if (!qzSettings.fallbackToBrowser) {
